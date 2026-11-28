@@ -12,6 +12,8 @@ interface PropertyCardProps {
 }
 
 export default function PropertyCard({ property, index = 0, nightlyPrice }: PropertyCardProps) {
+  const hasReviews = Number.isFinite(Number(property.rating)) && Number(property.rating) > 0 && Number(property.reviewCount) > 0;
+
   return (
     <Link href={`/property/${property.id}`}>
       <div
@@ -33,9 +35,9 @@ export default function PropertyCard({ property, index = 0, nightlyPrice }: Prop
           )}
           {/* Rating badge */}
           <div className="absolute top-3 right-3 flex items-center gap-1 bg-white/95 backdrop-blur-sm rounded-full px-2.5 py-1 shadow-sm">
-            <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+            {hasReviews && <Star className="w-3 h-3 fill-amber-400 text-amber-400" />}
             <span className="text-xs font-semibold text-foreground" style={{ fontFamily: "var(--font-body)" }}>
-              {(Number(property.rating) || 5.0).toFixed(2)}
+              {hasReviews ? Number(property.rating).toFixed(2) : "New listing"}
             </span>
           </div>
           {/* Type badge */}
@@ -111,7 +113,7 @@ export default function PropertyCard({ property, index = 0, nightlyPrice }: Prop
                   From ${Math.round(nightlyPrice)}<span className="text-xs font-normal text-muted-foreground">/night</span>
                 </span>
               ) : (
-                <span className="text-xs text-muted-foreground">{property.reviewCount} reviews</span>
+                <span className="text-xs text-muted-foreground">{hasReviews ? `${property.reviewCount} reviews` : "New listing"}</span>
               )}
             </div>
             <span

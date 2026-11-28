@@ -1,6 +1,7 @@
 // Rose City Stays — Property Data
-// All 11 properties in Tyler, TX
+// Public property fallback content; the active database collection is authoritative.
 import { FUTURE_DIRECT_CANCELLATION_POLICY_TEXT } from "@shared/cancellationPolicy";
+import { alamoCrossingProperty } from "./alamoCrossing";
 
 export interface Property {
   id: string | number;
@@ -577,6 +578,7 @@ export const properties: Property[] = [
     hostaway_url: "https://www.rosecitystays.com/listings/366803",
     priceNote: "Contact for pricing",
   },
+  alamoCrossingProperty,
 ];
 
 export const getPropertyById = (id: string): Property | undefined => {

@@ -101,6 +101,10 @@ const testimonials = [
 ];
 
 export default function Home() {
+  // The public query returns active properties only; use the catalog solely as a loading fallback.
+  const { data: dbProperties } = trpc.properties.list.useQuery();
+  const publicPropertyCount = (dbProperties ?? staticProperties).length;
+
   // SEO / AEO / GEO — inject meta tags and structured data
   useSEO(
     {
@@ -123,15 +127,12 @@ export default function Home() {
     {
       "@context": "https://schema.org",
       "@graph": [
-        generateOrganizationSchema(),
-        generateFAQSchema(),
+        generateOrganizationSchema(publicPropertyCount),
+        generateFAQSchema(publicPropertyCount),
         generateSpeakableSchema(),
       ],
     } as Record<string, unknown>
   );
-
-  // Load properties from DB (falls back to static data while loading)
-  const { data: dbProperties } = trpc.properties.list.useQuery();
 
   // Batch-fetch live nightly prices from Hostaway for all properties
   const propertyIds = (dbProperties ?? staticProperties).map((p) => {
@@ -266,7 +267,7 @@ export default function Home() {
             className="text-lg sm:text-xl text-white/80 mb-10 max-w-2xl mx-auto leading-relaxed animate-fade-in-up animate-delay-200"
             style={{ fontFamily: "var(--font-body)", fontWeight: 300 }}
           >
-            11 designer properties in Tyler, TX — the Rose Capital of America. Steps from UT Health, Mother Frances Hospital, and downtown dining. 4.9★ rated across 1,000+ stays.
+            {publicPropertyCount} designer {publicPropertyCount === 1 ? "property" : "properties"} in Tyler, TX — the Rose Capital of America. Explore homes across Tyler, with options near hospitals and downtown dining. 4.9★ rated across 1,000+ stays.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 animate-fade-in-up animate-delay-300">
@@ -306,7 +307,7 @@ export default function Home() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
             {[
-              { value: "11", label: "Properties" },
+              { value: String(publicPropertyCount), label: "Properties" },
               { value: "4.9★", label: "Average Rating" },
               { value: "24/7", label: "Self Check-In" },
               { value: "1 Gig", label: "WiFi Speed" },
@@ -352,7 +353,7 @@ export default function Home() {
               className="text-4xl lg:text-5xl font-light text-foreground mb-4"
               style={{ fontFamily: "var(--font-display)" }}
             >
-              11 Properties. Every Stay
+              {publicPropertyCount} {publicPropertyCount === 1 ? "Property" : "Properties"}. Every Stay
               <br />
               <em className="italic text-muted-foreground">Thoughtfully Designed.</em>
             </h2>

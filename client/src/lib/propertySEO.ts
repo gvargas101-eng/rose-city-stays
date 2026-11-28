@@ -17,6 +17,20 @@ export interface PropertySEOMeta {
 }
 
 export const propertySEOMap: Record<string, PropertySEOMeta> = {
+  "alamo-crossing-retreat": {
+    title: "Alamo Crossing Retreat — 3BR Tyler TX | Rose City Stays",
+    description:
+      "Stay at Alamo Crossing Retreat in Tyler, TX: 3 bedrooms, 2 bathrooms, sleeps 8 including a sleeper sofa. Book direct with Rose City Stays.",
+    keywords: [
+      "Alamo Crossing Retreat Tyler TX",
+      "3 bedroom rental Tyler Texas",
+      "Tyler TX vacation rental",
+      "sleeps 8 Tyler TX",
+      "book direct Tyler Texas",
+      "Rose City Stays",
+    ],
+  },
+
   // ── 1. The Briar ──────────────────────────────────────────────────────────
   "the-briar": {
     title: "The Briar — 3BR South Tyler Rental | Rose City Stays",

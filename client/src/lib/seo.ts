@@ -9,7 +9,7 @@ export interface SEOConfig {
   title: string;
   description: string;
   canonical?: string;
-  ogImage?: string;
+  ogImage?: string | null; // null explicitly omits imagery when a property has no verified photo
   ogType?: string;
   twitterCard?: string;
   keywords?: string[];
@@ -47,11 +47,17 @@ export const setSEOMeta = (config: SEOConfig) => {
   setMetaTag("og:site_name", SITE_NAME);
   setMetaTag("og:locale", "en_US");
 
-  const resolvedImage = config.ogImage || DEFAULT_OG_IMAGE;
-  setMetaTag("og:image", resolvedImage);
-  setMetaTag("og:image:width", "1200");
-  setMetaTag("og:image:height", "630");
-  setMetaTag("og:image:alt", config.title);
+  const resolvedImage = config.ogImage === null ? null : config.ogImage || DEFAULT_OG_IMAGE;
+  if (resolvedImage) {
+    setMetaTag("og:image", resolvedImage);
+    setMetaTag("og:image:width", "1200");
+    setMetaTag("og:image:height", "630");
+    setMetaTag("og:image:alt", config.title);
+  } else {
+    ["og:image", "og:image:width", "og:image:height", "og:image:alt", "twitter:image"].forEach((name) => {
+      document.querySelectorAll(`meta[name="${name}"], meta[property="${name}"]`).forEach((element) => element.remove());
+    });
+  }
 
   const resolvedUrl = config.path ? `${SITE_URL}${config.path}` : config.canonical || SITE_URL;
   setMetaTag("og:url", resolvedUrl);
@@ -61,7 +67,7 @@ export const setSEOMeta = (config: SEOConfig) => {
   setMetaTag("twitter:site", "@rosecitystays");
   setMetaTag("twitter:title", config.title);
   setMetaTag("twitter:description", config.description);
-  setMetaTag("twitter:image", resolvedImage);
+  if (resolvedImage) setMetaTag("twitter:image", resolvedImage);
 
   // Canonical
   if (config.canonical || config.path) {
@@ -97,14 +103,14 @@ const setCanonicalURL = (url: string) => {
 // ─── JSON-LD Schema Generators ───────────────────────────────────────────────
 
 /** Organization / LocalBusiness — inject once on the homepage */
-export const generateOrganizationSchema = () => {
+export const generateOrganizationSchema = (propertyCount?: number) => {
   return {
     "@context": "https://schema.org",
     "@type": ["LodgingBusiness", "LocalBusiness"],
     "@id": `${SITE_URL}/#organization`,
     name: SITE_NAME,
     description:
-      "Rose City Stays offers luxury short-term and corporate vacation rentals in Tyler, Texas. 11 designer properties, 4.9-star rated, self check-in, 1 Gig WiFi.",
+      `Rose City Stays offers luxury short-term and corporate vacation rentals in Tyler, Texas. ${propertyCount === undefined ? "Designer properties" : `${propertyCount} designer ${propertyCount === 1 ? "property" : "properties"}`}, 4.9-star rated, self check-in, 1 Gig WiFi.`,
     url: SITE_URL,
     telephone: "+19037144305",
     email: "hello@rosecitystays.com",
@@ -147,7 +153,7 @@ export const generateOrganizationSchema = () => {
 };
 
 /** FAQPage schema — for the homepage "Why Book Direct" section */
-export const generateFAQSchema = () => {
+export const generateFAQSchema = (propertyCount?: number) => {
   return {
     "@context": "https://schema.org",
     "@type": "FAQPage",
@@ -165,7 +171,7 @@ export const generateFAQSchema = () => {
         name: "Where are Rose City Stays properties located?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "All 11 Rose City Stays properties are located in Tyler, Texas — the Rose Capital of America. Properties are in neighborhoods like Hollytree, East Tyler, and near the Hospital District, steps from UT Health, Mother Frances Hospital, and downtown dining.",
+          text: `${propertyCount === undefined ? "Rose City Stays properties are" : `The ${propertyCount} Rose City Stays ${propertyCount === 1 ? "property is" : "properties are"}`} located in Tyler, Texas — the Rose Capital of America. Explore homes across Tyler, with options in Hollytree, East Tyler, and near the Hospital District and downtown dining.`,
         },
       },
       {
@@ -243,20 +249,14 @@ export const generatePropertySchema = (property: {
     "@id": `${url}#lodging`,
     name: property.name,
     description: property.description,
-    image: property.image,
+    ...(property.image ? { image: property.image } : {}),
     url,
     telephone: "+19037144305",
     address: {
       "@type": "PostalAddress",
       addressLocality: "Tyler",
       addressRegion: "TX",
-      postalCode: "75701",
       addressCountry: "US",
-    },
-    geo: {
-      "@type": "GeoCoordinates",
-      latitude: 32.3513,
-      longitude: -95.3011,
     },
     numberOfRooms: property.bedrooms,
     amenityFeature: (property.amenities ?? []).map((a) => ({
@@ -264,11 +264,11 @@ export const generatePropertySchema = (property: {
       name: a,
       value: true,
     })),
-    ...(property.rating && property.reviewCount
+    ...(Number.isFinite(property.rating) && Number(property.rating) > 0 && Number(property.reviewCount) > 0
       ? {
           aggregateRating: {
             "@type": "AggregateRating",
-            ratingValue: property.rating.toFixed(1),
+            ratingValue: Number(property.rating).toFixed(1),
             reviewCount: property.reviewCount,
             bestRating: "5",
             worstRating: "1",
@@ -340,8 +340,11 @@ export const generateArticleSchema = (article: {
 
 /** Inject a JSON-LD script tag into <head> */
 export const injectSchema = (schema: Record<string, unknown>) => {
-  const script = document.createElement("script");
-  script.type = "application/ld+json";
+  // Replace the current route's schema instead of retaining old property reviews and URLs.
+  const existing = document.getElementById("rose-city-seo-schema");
+  const script = existing ?? document.createElement("script");
+  script.id = "rose-city-seo-schema";
+  script.setAttribute("type", "application/ld+json");
   script.textContent = JSON.stringify(schema);
-  document.head.appendChild(script);
+  if (!existing) document.head.appendChild(script);
 };

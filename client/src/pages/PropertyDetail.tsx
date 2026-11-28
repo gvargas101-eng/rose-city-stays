@@ -56,6 +56,10 @@ export default function PropertyDetail() {
     { propertySlug: id || "" },
     { enabled: !!id, staleTime: 2 * 60 * 1000 }
   );
+  const ratedDbReviews = dbReviews.filter((review) => Number.isFinite(review.rating) && review.rating > 0 && review.rating <= 5);
+  const dbReviewRating = ratedDbReviews.length
+    ? ratedDbReviews.reduce((sum, review) => sum + review.rating, 0) / ratedDbReviews.length
+    : 0;
 
   // Load property from DB (falls back to static data while loading)
   const { data: dbProperty, isLoading: dbLoading, error: dbPropertyError } = trpc.properties.bySlug.useQuery(
@@ -65,17 +69,19 @@ export default function PropertyDetail() {
 
   // A deliberate NOT_FOUND (including hidden listings) must never expose static content.
   const staticProperty = dbPropertyError?.data?.code === "NOT_FOUND" ? null : getPropertyById(id || "");
+  const hasStaticReviews = Number(staticProperty?.rating) > 0 && Number(staticProperty?.reviewCount) > 0;
   const property: Property | null = dbProperty
     ? ({
         ...(staticProperty ?? {}),
         ...dbProperty,
+        id: dbProperty.slug || id || "",
         guests: Number(dbProperty.guests) || staticProperty?.guests || 1,
         bedrooms: Number(dbProperty.bedrooms) || staticProperty?.bedrooms || 1,
         bathrooms: Number(dbProperty.bathrooms) || staticProperty?.bathrooms || 1,
         images: dbProperty.photos?.length ? dbProperty.photos : (staticProperty?.images ?? []),
         image: dbProperty.image || staticProperty?.image || "",
-        rating: staticProperty?.rating ?? 5.0,
-        reviewCount: staticProperty?.reviewCount ?? 0,
+        rating: hasStaticReviews ? staticProperty!.rating : dbReviewRating,
+        reviewCount: hasStaticReviews ? staticProperty!.reviewCount : ratedDbReviews.length,
         highlights: staticProperty?.highlights ?? [],
         priceNote: staticProperty?.priceNote ?? "",
         hostaway_url: dbProperty.hostaway_url || staticProperty?.hostaway_url || "",
@@ -84,6 +90,7 @@ export default function PropertyDetail() {
         houseRules: dbProperty.houseRules ?? null,
       } as unknown as Property)
     : (staticProperty ?? null);
+  const hasReviews = Number.isFinite(property?.rating) && Number(property?.rating) > 0 && Number(property?.reviewCount) > 0;
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -223,9 +230,9 @@ export default function PropertyDetail() {
         ?? (seoProperty
           ? `${seoProperty.bedrooms}-bedroom, ${seoProperty.bathrooms}-bath rental in Tyler, TX. Sleeps ${seoProperty.guests}. Book direct and save on fees. ${seoProperty.description?.slice(0, 80) ?? ""}`
           : "Luxury short-term rental in Tyler, TX."),
-      ogImage: seoProperty?.image || seoProperty?.images?.[0],
+      ogImage: seoProperty?.image || seoProperty?.images?.[0] || null,
       ogType: "product",
-      path: seoProperty ? `/property/${seoProperty.id}` : undefined,
+      path: id ? `/property/${id}` : undefined,
       keywords: seoOverride?.keywords
         ?? (seoProperty
           ? [
@@ -250,12 +257,13 @@ export default function PropertyDetail() {
               guests: seoProperty.guests,
               rating: seoProperty.rating,
               reviewCount: seoProperty.reviewCount,
-              slug: String(seoProperty.id),
+              slug: seoSlug,
+              amenities: seoProperty.amenities,
             }),
             generateBreadcrumbSchema([
               { name: "Home", path: "/" },
               { name: "Properties", path: "/#properties" },
-              { name: seoProperty.name, path: `/property/${seoProperty.id}` },
+              { name: seoProperty.name, path: `/property/${seoSlug}` },
             ]),
           ],
         }
@@ -344,7 +352,7 @@ export default function PropertyDetail() {
       {/* Image Gallery */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
         <div className="relative">
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 rounded-xl overflow-hidden">
+          <div className="grid grid-cols-2 lg:grid-cols-3 lg:grid-rows-2 lg:h-96 gap-3 rounded-xl overflow-hidden">
             <div
               className="col-span-2 row-span-2 relative cursor-pointer group"
               onClick={() => openLightbox(0)}
@@ -353,10 +361,10 @@ export default function PropertyDetail() {
                 <img
                   src={property.images[0]}
                   alt={property.shortName}
-                  className="w-full h-72 lg:h-96 object-cover transition-transform duration-500 group-hover:scale-105"
+                  className="w-full h-72 lg:h-full object-cover transition-transform duration-500 group-hover:scale-105"
                 />
               ) : (
-                <div className="w-full h-72 lg:h-96 bg-muted flex items-center justify-center">
+                <div className="w-full h-72 lg:h-full bg-muted flex items-center justify-center">
                   <span className="text-muted-foreground">No photo available</span>
                 </div>
               )}
@@ -372,11 +380,10 @@ export default function PropertyDetail() {
                   <img
                     src={img}
                     alt={`${property.shortName} ${i + 2}`}
-                    className="w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    style={{ height: "calc(50% - 6px)", minHeight: "144px" }}
+                    className="w-full h-36 lg:h-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 ) : (
-                  <div className="w-full bg-muted" style={{ height: "calc(50% - 6px)", minHeight: "144px" }} />
+                  <div className="w-full h-36 lg:h-full bg-muted" />
                 )}
                 <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
               </div>
@@ -438,11 +445,13 @@ export default function PropertyDetail() {
                 {property.name}
               </h1>
               <div className="flex items-center gap-6 text-sm text-muted-foreground" style={{ fontFamily: "var(--font-body)" }}>
-                <span className="flex items-center gap-1">
-                  <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-                  <strong className="text-foreground">{property.rating.toFixed(2)}</strong>
-                  <span>({property.reviewCount} reviews)</span>
-                </span>
+                {hasReviews ? (
+                  <span className="flex items-center gap-1">
+                    <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                    <strong className="text-foreground">{property.rating.toFixed(2)}</strong>
+                    <span>({property.reviewCount} reviews)</span>
+                  </span>
+                ) : <span>New listing</span>}
                 <span className="flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5" />
                   Tyler, TX
@@ -857,7 +866,7 @@ export default function PropertyDetail() {
             </div>
           ) : (
             <ReviewsSection
-              reviews={propertyReviews[String(property.id)] || []}
+              reviews={propertyReviews[propertySlug] || []}
               propertyName={property.name}
             />
           )}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useSEO } from "@/hooks/useSEO";
 import { generateBreadcrumbSchema } from "@/lib/seo";
@@ -9,21 +9,7 @@ import { toast } from "sonner";
 import { Building2, Users, Calendar, Wifi, Shield, Clock, CheckCircle2, BedDouble, Star, ChevronRight } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-
-const PROPERTY_OPTIONS = [
-  "No preference — show me all options",
-  "The Briar",
-  "Wall Ave. Retreat",
-  "Rose at Hollytree",
-  "The Alamo House",
-  "Green Acres",
-  "The Legacy House",
-  "Azalea Cottage",
-  "Noir at Hollytree",
-  "Azul at Hollytree",
-  "Verde at Hollytree",
-  "Cozy 3BR Retreat",
-];
+import { properties as staticProperties } from "@/lib/properties";
 
 const BENEFITS = [
   {
@@ -68,6 +54,10 @@ const WHO_WE_SERVE = [
 ];
 
 export default function CorporateStays() {
+  const { data: dbProperties } = trpc.properties.list.useQuery();
+  const publicProperties = dbProperties ?? staticProperties;
+  const propertyCount = publicProperties.length;
+  const propertyOptions = ["No preference — show me all options", ...publicProperties.map(p => p.shortName || p.name)];
   useSEO(
     {
       title: "Corporate Housing & Extended Stays in Tyler, TX | Rose City Stays",
@@ -169,7 +159,7 @@ export default function CorporateStays() {
             Premium furnished homes in Tyler, TX — ideal for traveling nurses, corporate teams, and anyone who needs more than a hotel room. Monthly rates, no lease, move-in ready.
           </p>
           <div className="flex flex-wrap justify-center gap-6 mt-10 text-white/60 text-sm" style={{ fontFamily: "var(--font-body)" }}>
-            {["11 Properties Available", "4.9★ Average Rating", "Self Check-In 24/7", "Monthly Rate Discounts"].map(t => (
+            {[`${propertyCount} ${propertyCount === 1 ? "Property" : "Properties"}`, "4.9★ Average Rating", "Self Check-In 24/7", "Monthly Rate Discounts"].map(t => (
               <div key={t} className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-primary" />
                 <span>{t}</span>
@@ -232,7 +222,7 @@ export default function CorporateStays() {
               <div className="space-y-4 text-sm" style={{ fontFamily: "var(--font-body)" }}>
                 {[
                   ["Minimum Stay", "30 nights for monthly rates"],
-                  ["Properties", "10 fully furnished homes"],
+                  ["Properties", `${propertyCount} fully furnished ${propertyCount === 1 ? "home" : "homes"}`],
                   ["Location", "Tyler, TX — near UT Health & Mother Frances"],
                   ["Internet", "1 Gig fiber in every home"],
                   ["Check-In", "Self check-in, 24/7 availability"],
@@ -415,7 +405,7 @@ export default function CorporateStays() {
                   style={{ fontFamily: "var(--font-body)" }}
                 >
                   <option value="">Select a property (optional)</option>
-                  {PROPERTY_OPTIONS.map(p => (
+                  {propertyOptions.map(p => (
                     <option key={p} value={p}>{p}</option>
                   ))}
                 </select>

@@ -153,14 +153,14 @@ export default function BookingPanel({
             <span className="text-muted-foreground text-sm">Loading price…</span>
           )}
         </div>
-        {rating > 0 && (
+        {Number.isFinite(rating) && rating > 0 && reviewCount > 0 ? (
           <div className="flex items-center gap-1 text-sm text-foreground">
             <Star className="w-4 h-4 fill-primary text-primary" />
             <span className="font-medium">{rating.toFixed(2)}</span>
-            {reviewCount > 0 && (
-              <span className="text-muted-foreground">({reviewCount} reviews)</span>
-            )}
+            <span className="text-muted-foreground">({reviewCount} reviews)</span>
           </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">New listing</span>
         )}
       </div>
 

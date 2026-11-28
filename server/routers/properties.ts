@@ -83,7 +83,8 @@ export const propertiesRouter = router({
         image: photos[0]?.url ?? "",
         // Derived fields for compatibility
         hostaway_url: `https://www.rosecitystays.com/listings/${prop.hostawayListingId}`,
-        rating: 5.0,
+        // No guest score is known from this property record alone.
+        rating: 0,
         reviewCount: 0,
         highlights: [] as string[],
         priceNote: "Contact for pricing",

@@ -641,3 +641,10 @@
 - [x] Repair genuine per-email lifetime discount caps/overrides without deleting usage; enforce server checkout amounts, campaign restrictions, pending capacity and paid replay-safe usage across direct/manual/owner paths.
 - [x] Apply reviewed additive migrations0030/0031; verify all5 historical uses retained and new workflow tables empty; keep Alamo Crossing hidden.
 - [x] Validate499tests/45files,TypeScript,productionbuild,diffchecks and syntheticdesktop/mobile UI. Publishing is required to activate the new code on the live domain.
+
+## Publish Alamo Crossing Retreat — Nov 28, 2026
+- [x] Verify Hostaway listing 630308: 3 bedrooms, 2 baths, sleeps 8 including 2 on sleeper sofa, $125 cleaning fee, 15 real photos and current calendar rates.
+- [x] Stage only the existing hidden property 90001 with verified content, 15 photos and 76 amenities; preserve its stable slug, cancellation policy, owner pet setting, and all other listings/reservations.
+- [x] Add public fallback content, truthful New listing badges, correct canonical slug/SEO/sitemap, dynamic active property counts and corporate inquiry option.
+- [x] Validate desktop/mobile layouts and no real reservation/payment submissions in visual testing.
+- [ ] Publish the tested checkpoint, then activate Alamo Crossing and verify it is publicly listed with 12 active properties.

@@ -40,6 +40,21 @@ describe("private property visibility", () => {
     expect(result.photos).toEqual([]);
   });
 
+  it("serves newly activated Alamo Crossing with its own photos and no invented rating", async () => {
+    mocks.limit.mockResolvedValue([{ id: 90001, slug: "alamo-crossing-retreat", active: 1, hostawayListingId: 630308 }]);
+    mocks.orderBy.mockResolvedValueOnce([{ url: "https://example.test/alamo-crossing-photo.jpg" }]);
+    mocks.orderBy.mockResolvedValueOnce([{ amenity: "Fenced yard" }]);
+    const result = await propertiesRouter.createCaller({ user: null } as any).bySlug({ slug: "alamo-crossing-retreat" });
+    expect(result.slug).toBe("alamo-crossing-retreat");
+    expect(result.hostawayListingId).toBe(630308);
+    expect(result.image).toBe("https://example.test/alamo-crossing-photo.jpg");
+    expect(result.amenities).toEqual(["Fenced yard"]);
+    expect(result.rating).toBe(0);
+    expect(result.reviewCount).toBe(0);
+    const query = dialect.sqlToQuery(mocks.where.mock.calls[0][0]);
+    expect(query.params).toEqual(["alamo-crossing-retreat", 1]);
+  });
+
   it("excludes unpublished properties from the public collection query", async () => {
     const caller = propertiesRouter.createCaller({ user: null } as any);
     expect(await caller.list()).toEqual([]);

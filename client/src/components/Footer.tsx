@@ -2,8 +2,13 @@
 // Design: Rose City Luxe — dark charcoal footer with mauve accents
 
 import { Mail, Phone, MapPin, Instagram, Facebook } from "lucide-react";
+import { trpc } from "@/lib/trpc";
+import { properties as staticProperties } from "@/lib/properties";
 
 export default function Footer() {
+  const { data: publicProperties } = trpc.properties.list.useQuery();
+  const publicPropertyCount = (publicProperties ?? staticProperties).length;
+
   return (
     <footer className="bg-foreground text-background">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -22,7 +27,7 @@ export default function Footer() {
               </span>
             </div>
             <p className="text-sm text-background/60 leading-relaxed mb-6" style={{ fontFamily: "var(--font-body)" }}>
-              Tyler's top-rated short-term rental collection. 11 properties, professionally managed, available to book direct.
+              Tyler's top-rated short-term rental collection. {publicPropertyCount} {publicPropertyCount === 1 ? "property" : "properties"}, professionally managed, available to book direct.
             </p>
             <div className="flex items-center gap-3">
               <a
