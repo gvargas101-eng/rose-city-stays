@@ -95,38 +95,38 @@ afterEach(() => {
 });
 
 describe("cancellation SMTP configuration and acceptance (mocked; no network)", () => {
-  it("reports readiness without creating a transport or exposing credentials", () => {
-    expect(getCancellationEmailConfig()).toEqual({ configured: true, from: "stays@example.com", owner: "owner@example.com" });
+  it("reports readiness without creating a transport or exposing credentials", async () => {
+    expect(await getCancellationEmailConfig()).toEqual({ configured: true, from: "stays@example.com", owner: "owner@example.com" });
     expect(smtp.createTransport).not.toHaveBeenCalled();
   });
 
-  it.each(Object.keys(ENV).filter(key => key !== "CANCELLATION_SMTP_PORT"))("fails closed when %s is missing", key => {
+  it.each(Object.keys(ENV).filter(key => key !== "CANCELLATION_SMTP_PORT"))("fails closed when %s is missing", async key => {
     vi.stubEnv(key, undefined);
-    expect(getCancellationEmailConfig().configured).toBe(false);
+    expect((await getCancellationEmailConfig()).configured).toBe(false);
   });
 
-  it.each(["Guest <a@example.com>", "a@example.com,b@example.com", "a@example.com\r\nBcc: hidden@example.com", " a@example.com", "a@example.com ", "a..b@example.com", ".a@example.com", "a@-example.com", "a@example..com", "a@localhost", "a@example.com;", "a@éxample.com", "a@example.com\u2028Bcc: x", "a".repeat(65) + "@example.com"])("rejects non-plain sender and owner addresses: %s", value => {
+  it.each(["Guest <a@example.com>", "a@example.com,b@example.com", "a@example.com\r\nBcc: hidden@example.com", " a@example.com", "a@example.com ", "a..b@example.com", ".a@example.com", "a@-example.com", "a@example..com", "a@localhost", "a@example.com;", "a@éxample.com", "a@example.com\u2028Bcc: x", "a".repeat(65) + "@example.com"])("rejects non-plain sender and owner addresses: %s", async value => {
     vi.stubEnv("CANCELLATION_EMAIL_FROM", value);
-    expect(getCancellationEmailConfig()).toMatchObject({ configured: false, from: null });
+    expect(await getCancellationEmailConfig()).toMatchObject({ configured: false, from: null });
     vi.stubEnv("CANCELLATION_EMAIL_FROM", ENV.CANCELLATION_EMAIL_FROM);
     vi.stubEnv("CANCELLATION_OWNER_EMAIL", value);
-    expect(getCancellationEmailConfig()).toMatchObject({ configured: false, owner: null });
+    expect(await getCancellationEmailConfig()).toMatchObject({ configured: false, owner: null });
   });
 
-  it.each(["", "0", "-1", "65536", "587junk", "587.0", " 587", "465\r\n"])("rejects invalid SMTP ports: %s", value => {
+  it.each(["", "0", "-1", "65536", "587junk", "587.0", " 587", "465\r\n"])("rejects invalid SMTP ports: %s", async value => {
     vi.stubEnv("CANCELLATION_SMTP_PORT", value);
-    expect(getCancellationEmailConfig().configured).toBe(false);
+    expect((await getCancellationEmailConfig()).configured).toBe(false);
   });
 
-  it.each(["https://smtp.example.com", "smtp.example.com:465", "smtp.example.com\n", "smtp example.com", "smtp@example.com", ""])("rejects malformed SMTP hosts: %s", value => {
+  it.each(["https://smtp.example.com", "smtp.example.com:465", "smtp.example.com\n", "smtp example.com", "smtp@example.com", ""])("rejects malformed SMTP hosts: %s", async value => {
     vi.stubEnv("CANCELLATION_SMTP_HOST", value);
-    expect(getCancellationEmailConfig().configured).toBe(false);
+    expect((await getCancellationEmailConfig()).configured).toBe(false);
   });
 
-  it.each(["CANCELLATION_SMTP_USER", "CANCELLATION_SMTP_PASSWORD"])("rejects blank or control-containing %s", key => {
+  it.each(["CANCELLATION_SMTP_USER", "CANCELLATION_SMTP_PASSWORD"])("rejects blank or control-containing %s", async key => {
     for (const value of ["", "  ", "bad\r\nvalue"]) {
       vi.stubEnv(key, value);
-      expect(getCancellationEmailConfig().configured).toBe(false);
+      expect((await getCancellationEmailConfig()).configured).toBe(false);
     }
   });
 

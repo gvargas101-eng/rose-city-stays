@@ -325,7 +325,7 @@ export async function previewCancellation(input: {
     )
       throw fail("The separate deposit could not be verified.");
   }
-  const sender = getCancellationEmailConfig();
+  const sender = await getCancellationEmailConfig();
   if (!sender.configured)
     blockers.push(
       "Automated email sender is not configured. Finish secure email setup before approving a live cancellation."
@@ -789,7 +789,7 @@ export async function resumeCancellation(
         depositStatus: op.deposit,
         reservationStatus: op.reservation,
       });
-      const sender = getCancellationEmailConfig();
+      const sender = await getCancellationEmailConfig();
       for (const recipient of ["guest", "owner"] as const) {
         const field = recipient === "guest" ? "guestEmail" : "ownerEmail";
         const idField =

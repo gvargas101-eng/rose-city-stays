@@ -8,7 +8,7 @@ import { ENV as env } from "./env";
 const ADMIN_COOKIE = "admin_session";
 
 /** Extract and verify the standalone admin_session cookie from the request. */
-async function getAdminSessionFromCookie(req: TrpcContext["req"]): Promise<{ username: string } | null> {
+export async function getAdminSessionFromCookie(req: TrpcContext["req"]): Promise<{ username: string } | null> {
   try {
     const cookies = (req.headers.cookie || "")
       .split(";")

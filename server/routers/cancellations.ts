@@ -21,6 +21,7 @@ import { bookings } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import { ENV } from "../_core/env";
+import { getGoogleCancellationEmailStatus } from "../cancellation-google-email";
 import {
   approveCancellation,
   cancellationCandidates,
@@ -54,6 +55,10 @@ const manualFinance = z.object({
 });
 
 export const cancellationsRouter = router({
+  emailStatus: adminProcedure.query(() => getGoogleCancellationEmailStatus()),
+  verifyEmailConnection: adminProcedure.mutation(() =>
+    getGoogleCancellationEmailStatus(true)
+  ),
   candidates: adminProcedure
     .input(z.object({ requestId: z.number().int().positive() }))
     .query(({ input }) => cancellationCandidates(input.requestId)),

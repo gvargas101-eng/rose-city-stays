@@ -1,5 +1,12 @@
 import { isIP } from "node:net";
 import type { Transporter } from "nodemailer";
+import {
+  getGoogleCancellationAccessToken,
+  getGoogleCancellationEmailStatus,
+  GOOGLE_MAILBOX,
+  isGoogleCancellationEmailSelected,
+} from "./cancellation-google-email";
+import { sendGoogleCancellationMessage } from "./cancellation-google-api";
 
 const ADMIN_URL = "https://www.rosecitystays.com/admin/cancellation-requests";
 const HEADER_CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
@@ -78,12 +85,20 @@ function smtpConfig() {
   return { configured, host, port, user, password, from, owner };
 }
 
-/** Presence and syntax only: this never imports Nodemailer or contacts the SMTP provider. */
-export function getCancellationEmailConfig(): {
+/** Google requires a real saved connection and live authorization check, not just client credentials. */
+export async function getCancellationEmailConfig(): Promise<{
   configured: boolean;
   from: string | null;
   owner: string | null;
-} {
+}> {
+  if (isGoogleCancellationEmailSelected()) {
+    const status = await getGoogleCancellationEmailStatus(true);
+    return {
+      configured: status.ready,
+      from: GOOGLE_MAILBOX,
+      owner: GOOGLE_MAILBOX,
+    };
+  }
   const { configured, from, owner } = smtpConfig();
   return { configured, from, owner };
 }
@@ -103,12 +118,6 @@ export async function sendCancellationEmail(input: {
   text: string;
   messageKey: string;
 }): Promise<{ messageId: string }> {
-  const config = smtpConfig();
-  if (!config.configured)
-    throw emailError(
-      "CANCELLATION_EMAIL_NOT_CONFIGURED",
-      "Cancellation email is not configured."
-    );
   if (
     !isPlainEmail(input.to) ||
     typeof input.subject !== "string" ||
@@ -127,6 +136,21 @@ export async function sendCancellationEmail(input: {
     );
   }
   const messageId = `<${input.messageKey}@rosecitystays.com>`;
+  if (isGoogleCancellationEmailSelected()) {
+    const accessToken = await getGoogleCancellationAccessToken();
+    return sendGoogleCancellationMessage({
+      ...input,
+      from: GOOGLE_MAILBOX,
+      messageId,
+      accessToken,
+    });
+  }
+  const config = smtpConfig();
+  if (!config.configured)
+    throw emailError(
+      "CANCELLATION_EMAIL_NOT_CONFIGURED",
+      "Cancellation email is not configured."
+    );
   let transport: Transporter;
   try {
     const { default: nodemailer } = await import("nodemailer");

@@ -19,6 +19,7 @@ import { getManualBookingStatus, HOSTAWAY_CANCELLATION_KEY_PREFIX } from "../../
 import { searchGuestProfiles } from "../guest-search";
 import { getCalendarReservationDetails } from "../calendar-reservation-details";
 import { assertNoCancellationOperation, withActiveBookingLock } from "../cancellation-guard";
+import { isPrivateGoogleMailSetting } from "../cancellation-google-email";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2026-04-22.dahlia",
 });
@@ -201,13 +202,15 @@ export const adminRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     const rows = await db.select().from(siteSettings);
-    return Object.fromEntries(rows.map(r => [r.key, r.value]));
+    return Object.fromEntries(rows.filter(r => !isPrivateGoogleMailSetting(r.key)).map(r => [r.key, r.value]));
   }),
 
   /** Update a site setting */
   updateSetting: adminProcedure
     .input(z.object({ key: z.string().min(1), value: z.string() }))
     .mutation(async ({ input }) => {
+      if (isPrivateGoogleMailSetting(input.key.trim()))
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Private email authorization can only be managed through its connection controls." });
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await db

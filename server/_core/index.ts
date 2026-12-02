@@ -18,6 +18,7 @@ import Stripe from "stripe";
 import { confirmManualCheckoutSession, confirmStripeCheckoutSession } from "../routers/booking";
 import { confirmExtensionCheckoutSession } from "../booking-extensions";
 import { confirmBookingChangeCheckoutSession } from "../booking-changes";
+import { registerGoogleCancellationEmailRoutes } from "../cancellation-google-email";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -128,6 +129,7 @@ async function startServer() {
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
   // OAuth callback under /api/oauth/callback
   registerOAuthRoutes(app);
+  registerGoogleCancellationEmailRoutes(app);
   // ── Heartbeat endpoints for scheduled jobs ──────────────────────────────
   // Called by the Manus scheduler; protected by a shared secret.
   const HEARTBEAT_SECRET = process.env.HEARTBEAT_SECRET || "rose-city-heartbeat";

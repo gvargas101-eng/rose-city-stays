@@ -223,6 +223,8 @@ describe("cancellation review authorization", () => {
     "resume",
     "recordExternalRefund",
     "reconcileEmail",
+    "emailStatus",
+    "verifyEmailConnection",
   ] as const)(
     "blocks new cancellation control %s without owner authorization",
     async name => {

@@ -4,6 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import GoogleCancellationEmailSetup from "@/components/GoogleCancellationEmailSetup";
 import {
   Dialog,
   DialogContent,
@@ -1369,6 +1370,7 @@ export default function AdminCancellationRequests() {
           website cancellation. Track reservation, payment, collection, deposit,
           and email outcomes separately.
         </p>
+        <GoogleCancellationEmailSetup />
         <section className="my-6 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:p-5 text-amber-950 text-sm leading-relaxed">
           <h2 className="font-semibold mb-2">
             Verify first. Preview before approval.
