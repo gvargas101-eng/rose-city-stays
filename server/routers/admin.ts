@@ -18,6 +18,7 @@ import { getGuestSyncStatus, refreshLinkedHostawayBookingStatuses, syncAllHostaw
 import { getManualBookingStatus, HOSTAWAY_CANCELLATION_KEY_PREFIX } from "../../shared/bookingCancellation";
 import { searchGuestProfiles } from "../guest-search";
 import { getCalendarReservationDetails } from "../calendar-reservation-details";
+import { assertNoCancellationOperation, withActiveBookingLock } from "../cancellation-guard";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2026-04-22.dahlia",
 });
@@ -394,11 +395,19 @@ export const adminRouter = router({
     .mutation(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await db
-        .update(bookings)
-        .set({ status: input.status })
-        .where(eq(bookings.id, input.id));
-      return { success: true };
+      return db.transaction(async tx => {
+        const [booking] = await tx.select().from(bookings).where(eq(bookings.id, input.id)).limit(1).for("update");
+        if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found" });
+        await assertNoCancellationOperation(tx, booking.id);
+        if (booking.status === "cancelled") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "A canceled reservation cannot be reopened through a status change." });
+        }
+        if (input.status === "cancelled") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Use the cancellation review and approval workflow; a status change cannot cancel the reservation, settle money or release its deposit." });
+        }
+        await tx.update(bookings).set({ status: input.status }).where(eq(bookings.id, input.id));
+        return { success: true };
+      });
     }),
 
   /**
@@ -411,38 +420,42 @@ export const adminRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      const [booking] = await db
-        .select()
-        .from(bookings)
-        .where(eq(bookings.id, input.bookingId))
-        .limit(1);
+      // Safe release remains available during/after cancellation, but shares
+      // the booking lock with authorization and capture to avoid racing them.
+      return db.transaction(async tx => {
+        const [booking] = await tx
+          .select()
+          .from(bookings)
+          .where(eq(bookings.id, input.bookingId))
+          .limit(1).for("update");
 
-      if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found" });
-      if (!booking.depositHoldIntentId) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "No deposit hold on this booking" });
-      }
-      if (booking.depositHoldStatus === "released") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit hold already released" });
-      }
-      if (booking.depositHoldStatus === "captured") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit has already been captured (charged)" });
-      }
+        if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found" });
+        if (!booking.depositHoldIntentId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "No deposit hold on this booking" });
+        }
+        if (booking.depositHoldStatus === "released") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit hold already released" });
+        }
+        if (booking.depositHoldStatus === "captured") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit has already been captured (charged)" });
+        }
 
-      try {
-        await stripe.paymentIntents.cancel(booking.depositHoldIntentId);
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Stripe error: ${err?.message ?? "Unknown error"}`,
-        });
-      }
+        try {
+          await stripe.paymentIntents.cancel(booking.depositHoldIntentId);
+        } catch (err: any) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `Stripe error: ${err?.message ?? "Unknown error"}`,
+          });
+        }
 
-      await db
-        .update(bookings)
-        .set({ depositHoldStatus: "released" })
-        .where(eq(bookings.id, input.bookingId));
+        await tx
+          .update(bookings)
+          .set({ depositHoldStatus: "released" })
+          .where(eq(bookings.id, input.bookingId));
 
-      return { success: true };
+        return { success: true };
+      });
     }),
 
   /**
@@ -455,37 +468,39 @@ export const adminRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-      const [booking] = await db
-        .select()
-        .from(bookings)
-        .where(eq(bookings.id, input.bookingId))
-        .limit(1);
+      return withActiveBookingLock(db, input.bookingId, async tx => {
+        const [booking] = await tx
+          .select()
+          .from(bookings)
+          .where(eq(bookings.id, input.bookingId))
+          .limit(1);
 
-      if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found" });
-      if (!booking.depositHoldIntentId) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "No deposit hold on this booking" });
-      }
-      if (booking.depositHoldStatus === "captured") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit already captured" });
-      }
-      if (booking.depositHoldStatus === "released") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit hold was already released" });
-      }
+        if (!booking) throw new TRPCError({ code: "NOT_FOUND", message: "Booking not found" });
+        if (!booking.depositHoldIntentId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "No deposit hold on this booking" });
+        }
+        if (booking.depositHoldStatus === "captured") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit already captured" });
+        }
+        if (booking.depositHoldStatus === "released") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Deposit hold was already released" });
+        }
 
-      try {
-        await stripe.paymentIntents.capture(booking.depositHoldIntentId);
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Stripe error: ${err?.message ?? "Unknown error"}`,
-        });
-      }
+        try {
+          await stripe.paymentIntents.capture(booking.depositHoldIntentId);
+        } catch (err: any) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `Stripe error: ${err?.message ?? "Unknown error"}`,
+          });
+        }
 
-            await db
-        .update(bookings)
-        .set({ depositHoldStatus: "captured" })
-        .where(eq(bookings.id, input.bookingId));
-      return { success: true };
+        await tx
+          .update(bookings)
+          .set({ depositHoldStatus: "captured" })
+          .where(eq(bookings.id, input.bookingId));
+        return { success: true };
+      });
     }),
 
   // ── Manual Booking Links ───────────────────────────────────────────────────

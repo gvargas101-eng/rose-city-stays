@@ -579,4 +579,4 @@ export const guestSyncState = mysqlTable("guest_sync_state", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
-export { cancellationRequests, bookingCancellationPolicies, cancellationRequestLimits } from "./cancellation-schema";
+export { cancellationRequests, bookingCancellationPolicies, cancellationRequestLimits, cancellationCompletions } from "./cancellation-schema";

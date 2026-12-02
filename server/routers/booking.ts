@@ -7,7 +7,7 @@
 import Stripe from "stripe";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { publicProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
@@ -29,6 +29,7 @@ import { createOwnerBalanceCheckout, getOwnerBookingBalance, settleOwnerBookingC
 import { attachDiscountBooking, issueDiscountCheckout, normalizeDiscountEmail, reconcileDiscountClaims, recordLegacyDiscountSuccess, releaseDiscountClaim, reserveDiscount, settleDiscountClaim } from "../discount-claims";
 import { attachManualCancellationPolicy, captureNewCancellationPolicy, getStoredCancellationPolicy, markStoredCancellationPolicyAccepted } from "../booking-cancellation-policy";
 import { FUTURE_DIRECT_CANCELLATION_POLICY_TEXT } from "../../shared/cancellationPolicy";
+import { withActiveBookingLock } from "../cancellation-guard";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2026-04-22.dahlia",
 });
@@ -182,82 +183,84 @@ async function createSecurityDepositHold(params: {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
-  const [booking] = await db
-    .select()
-    .from(bookings)
-    .where(eq(bookings.id, params.bookingId))
-    .limit(1);
-  if (!booking) throw new Error("Booking not found for deposit hold");
+  return withActiveBookingLock(db, params.bookingId, async tx => {
+    const [booking] = await tx
+      .select()
+      .from(bookings)
+      .where(eq(bookings.id, params.bookingId))
+      .limit(1);
+    if (!booking) throw new Error("Booking not found for deposit hold");
 
-  const amount = roundCurrency(params.amount);
-  if (booking.bookingSource === "owner" && (booking.status !== "confirmed" || getOwnerBookingBalance(booking).balanceDue > 0)) {
-    throw new Error("Owner reservation must be fully paid and not canceled before authorizing a deposit hold");
-  }
-  if (amount <= 0) {
-    return { amount, status: "waived" as const, intentId: null };
-  }
-  if (booking.depositHoldIntentId) {
-    return {
-      amount: booking.depositHoldAmount === null ? amount : Number(booking.depositHoldAmount),
-      status: (booking.depositHoldStatus ?? "pending") as "pending" | "authorized" | "captured" | "released" | "failed",
-      intentId: booking.depositHoldIntentId,
-    };
-  }
+    const amount = roundCurrency(params.amount);
+    if (booking.bookingSource === "owner" && (booking.status !== "confirmed" || getOwnerBookingBalance(booking).balanceDue > 0)) {
+      throw new Error("Owner reservation must be fully paid and not canceled before authorizing a deposit hold");
+    }
+    if (amount <= 0) {
+      return { amount, status: "waived" as const, intentId: null };
+    }
+    if (booking.depositHoldIntentId) {
+      return {
+        amount: booking.depositHoldAmount === null ? amount : Number(booking.depositHoldAmount),
+        status: (booking.depositHoldStatus ?? "pending") as "pending" | "authorized" | "captured" | "released" | "failed",
+        intentId: booking.depositHoldIntentId,
+      };
+    }
 
-  const expandedSession = await stripe.checkout.sessions.retrieve(params.session.id, {
-    expand: ["payment_intent.payment_method", "customer"],
-  });
-  const paymentIntent = expandedSession.payment_intent as Stripe.PaymentIntent | null;
-  const paymentMethod = paymentIntent?.payment_method as Stripe.PaymentMethod | null;
-  const customerId =
-    (typeof paymentIntent?.customer === "string" ? paymentIntent.customer : (paymentIntent?.customer as Stripe.Customer | null)?.id) ??
-    (typeof expandedSession.customer === "string" ? expandedSession.customer : (expandedSession.customer as Stripe.Customer | null)?.id);
+    const expandedSession = await stripe.checkout.sessions.retrieve(params.session.id, {
+      expand: ["payment_intent.payment_method", "customer"],
+    });
+    const paymentIntent = expandedSession.payment_intent as Stripe.PaymentIntent | null;
+    const paymentMethod = paymentIntent?.payment_method as Stripe.PaymentMethod | null;
+    const customerId =
+      (typeof paymentIntent?.customer === "string" ? paymentIntent.customer : (paymentIntent?.customer as Stripe.Customer | null)?.id) ??
+      (typeof expandedSession.customer === "string" ? expandedSession.customer : (expandedSession.customer as Stripe.Customer | null)?.id);
 
-  if (!paymentMethod?.id) {
-    throw new Error("No reusable payment method was saved by Stripe Checkout");
-  }
-  if (!customerId) {
-    throw new Error("Stripe Checkout did not create a customer for the saved payment method");
-  }
+    if (!paymentMethod?.id) {
+      throw new Error("No reusable payment method was saved by Stripe Checkout");
+    }
+    if (!customerId) {
+      throw new Error("Stripe Checkout did not create a customer for the saved payment method");
+    }
 
-  const depositIntent = await stripe.paymentIntents.create(
-    {
-      amount: dollarsToCents(amount),
-      currency: "usd",
-      capture_method: "manual",
-      confirm: true,
-      payment_method: paymentMethod.id,
-      customer: customerId,
-      description: `Security deposit hold — Booking #${params.bookingId} — ${booking.propertyId}`,
-      metadata: {
-        bookingId: String(params.bookingId),
-        propertyId: booking.propertyId,
-        guestName: booking.guestName,
-        guestEmail: booking.guestEmail,
-        type: "security_deposit_hold",
+    const depositIntent = await stripe.paymentIntents.create(
+      {
+        amount: dollarsToCents(amount),
+        currency: "usd",
+        capture_method: "manual",
+        confirm: true,
+        payment_method: paymentMethod.id,
+        customer: customerId,
+        description: `Security deposit hold — Booking #${params.bookingId} — ${booking.propertyId}`,
+        metadata: {
+          bookingId: String(params.bookingId),
+          propertyId: booking.propertyId,
+          guestName: booking.guestName,
+          guestEmail: booking.guestEmail,
+          type: "security_deposit_hold",
+        },
+        receipt_email: booking.guestEmail,
+        off_session: true,
       },
-      receipt_email: booking.guestEmail,
-      off_session: true,
-    },
-    { idempotencyKey: `security-deposit-hold-booking-${params.bookingId}` }
-  );
-  const holdStatus: "pending" | "authorized" | "captured" | "released" =
-    depositIntent.status === "requires_capture" ? "authorized" :
-    depositIntent.status === "succeeded" ? "captured" :
-    depositIntent.status === "canceled" ? "released" : "pending";
+      { idempotencyKey: `security-deposit-hold-booking-${params.bookingId}` }
+    );
+    const holdStatus: "pending" | "authorized" | "captured" | "released" =
+      depositIntent.status === "requires_capture" ? "authorized" :
+      depositIntent.status === "succeeded" ? "captured" :
+      depositIntent.status === "canceled" ? "released" : "pending";
 
-  await db
-    .update(bookings)
-    .set({
-      depositHoldIntentId: depositIntent.id,
-      depositHoldStatus: holdStatus,
-      depositHoldAmount: String(amount),
-      stripeCustomerId: customerId,
-    })
-    .where(eq(bookings.id, params.bookingId));
+    await tx
+      .update(bookings)
+      .set({
+        depositHoldIntentId: depositIntent.id,
+        depositHoldStatus: holdStatus,
+        depositHoldAmount: String(amount),
+        stripeCustomerId: customerId,
+      })
+      .where(eq(bookings.id, params.bookingId));
 
-  console.log(`[deposit hold] $${amount} hold created: ${depositIntent.id} (${holdStatus})`);
-  return { amount, status: holdStatus, intentId: depositIntent.id };
+    console.log(`[deposit hold] $${amount} hold created: ${depositIntent.id} (${holdStatus})`);
+    return { amount, status: holdStatus, intentId: depositIntent.id };
+  });
 }
 
 async function confirmStoredBooking(params: {
@@ -501,12 +504,12 @@ export async function confirmStripeCheckoutSession(session: Stripe.Checkout.Sess
       const db = await getDb();
       await db?.update(bookings)
         .set({ depositHoldStatus: "failed", depositHoldAmount: String(depositAmountDollars) })
-        .where(eq(bookings.id, bookingId));
+        .where(and(eq(bookings.id, bookingId), ne(bookings.status, "cancelled"), isNull(bookings.depositHoldIntentId)));
     } catch (_) { /* preserve the original deposit error */ }
     try {
       await notifyOwner({
         title: `⚠️ Deposit Hold Failed — Booking #${bookingId}`,
-        content: `The $${depositAmountDollars} security deposit hold could not be placed after checkout.\n\nError: ${depositErr?.message}\n\nPlease manually create the hold in the Stripe dashboard or contact the guest.`,
+        content: `The $${depositAmountDollars} security deposit hold could not be placed after checkout.\n\nError: ${depositErr?.message}\n\nReview the current reservation and cancellation operation before taking action. Do not authorize a new hold for a canceled stay or an approved cancellation.`,
       });
     } catch (_) { /* ignore notification failure */ }
   }
@@ -531,7 +534,7 @@ async function confirmOwnerBalanceSession(session: Stripe.Checkout.Session) {
     } catch (error) {
       depositStatus = "failed";
       await db.update(bookings).set({ depositHoldStatus: "failed" })
-        .where(and(eq(bookings.id, booking.id), ne(bookings.status, "cancelled")));
+        .where(and(eq(bookings.id, booking.id), ne(bookings.status, "cancelled"), isNull(bookings.depositHoldIntentId)));
       try {
         await notifyOwner({ title: `Deposit hold failed — Owner reservation #${booking.id}`, content: `Reservation payment is recorded. The requested $${depositAmount} deposit hold could not be authorized; no hold is recorded as successful.\n\nError: ${String(error)}` });
       } catch { /* Money received remains settled. */ }
@@ -667,7 +670,7 @@ export async function confirmManualCheckoutSession(session: Stripe.Checkout.Sess
     console.error("[ManualBooking] Deposit hold failed:", depositErr?.message);
     await db.update(bookings)
       .set({ depositHoldStatus: "failed", depositHoldAmount: String(depositAmount) })
-      .where(eq(bookings.id, bookingId));
+      .where(and(eq(bookings.id, bookingId), ne(bookings.status, "cancelled"), isNull(bookings.depositHoldIntentId)));
     try {
       await notifyOwner({
         title: `⚠️ Deposit Hold Failed — Manual Booking #${bookingId}`,

@@ -12,6 +12,7 @@ import {
   type HostawayPriceComponent,
 } from "./hostaway-booking";
 import { bookingChanges, bookings } from "../drizzle/schema";
+import { assertNoCancellationOperation, withActiveBookingLock } from "./cancellation-guard";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2026-04-22.dahlia" });
 const DAY_MS = 86_400_000;
@@ -181,6 +182,9 @@ async function finalizeChange(changeId: number, paymentIntentId: string | null) 
   if (!booking?.hostawayReservationId || booking.status !== "confirmed") {
     throw new Error("The original confirmed booking is no longer available to change");
   }
+  // The open change ledger blocks cancellation approval until finalization; also
+  // fail closed if an approved operation already exists from an earlier attempt.
+  await assertNoCancellationOperation(db, booking.id);
 
   const listingId = await assertChangeAvailability(booking, change.newPropertyId, change.newCheckIn, change.newCheckOut);
   const newNights = daysBetween(change.newCheckIn, change.newCheckOut);
@@ -348,37 +352,48 @@ export async function createBookingChange(params: {
 }) {
   const quote = await quoteChange(params.bookingId, params.propertyId, params.newCheckIn, params.newCheckOut, params.priceAdjustment);
   const { db, booking } = await getConfirmedBooking(params.bookingId);
-  const [existing] = await db.select().from(bookingChanges).where(and(
-    eq(bookingChanges.bookingId, booking.id),
-    eq(bookingChanges.newPropertyId, params.propertyId),
-    eq(bookingChanges.newCheckIn, params.newCheckIn),
-    eq(bookingChanges.newCheckOut, params.newCheckOut),
-    eq(bookingChanges.priceAdjustment, String(quote.priceAdjustment)),
-  )).limit(1);
-  if (existing && ["quoted", "payment_link_sent", "completed"].includes(existing.status)) {
-    throw new Error(`This reservation change already exists (${existing.status.replaceAll("_", " ")})`);
-  }
+  // Commit an open ledger row while holding the same lock as cancellation
+  // approval. That open row then blocks approval through payment/finalization.
+  const changeId = await withActiveBookingLock(db, booking.id, async tx => {
+    const [current] = await tx.select().from(bookings).where(eq(bookings.id, booking.id)).limit(1);
+    if (!current || current.status !== "confirmed" || current.bookingSource === "owner" ||
+      current.hostawayReservationId !== quote.booking.hostawayReservationId ||
+      current.propertyId !== quote.booking.propertyId || current.checkIn !== quote.booking.checkIn ||
+      current.checkOut !== quote.booking.checkOut || Number(current.totalAmount) !== quote.originalTotal) {
+      throw new Error("The reservation changed since this quote. Refresh the quote before confirming this change.");
+    }
+    const [existing] = await tx.select().from(bookingChanges).where(and(
+      eq(bookingChanges.bookingId, booking.id),
+      eq(bookingChanges.newPropertyId, params.propertyId),
+      eq(bookingChanges.newCheckIn, params.newCheckIn),
+      eq(bookingChanges.newCheckOut, params.newCheckOut),
+      eq(bookingChanges.priceAdjustment, String(quote.priceAdjustment)),
+    )).limit(1);
+    if (existing && ["quoted", "payment_link_sent", "completed"].includes(existing.status)) {
+      throw new Error(`This reservation change already exists (${existing.status.replaceAll("_", " ")})`);
+    }
 
-  const inserted = await db.insert(bookingChanges).values({
-    bookingId: booking.id,
-    originalHostawayReservationId: booking.hostawayReservationId!,
-    originalPropertyId: booking.propertyId,
-    newPropertyId: params.propertyId,
-    originalCheckIn: booking.checkIn,
-    originalCheckOut: booking.checkOut,
-    newCheckIn: params.newCheckIn,
-    newCheckOut: params.newCheckOut,
-    originalTotalAmount: String(quote.originalTotal),
-    hostawayQuotedTotal: String(quote.hostawayQuotedTotal),
-    priceAdjustment: String(quote.priceAdjustment),
-    adjustmentReason: params.adjustmentReason?.trim().slice(0, 256) || null,
-    newTotalAmount: String(quote.total),
-    creditApplied: String(quote.creditApplied),
-    balanceDue: String(quote.balanceDue),
-    refundAmount: String(quote.refundAmount),
-    settlement: quote.refundAmount > 0 && params.settlementChoice === "credit" ? "credit_retained" : "none",
-  }).$returningId();
-  const changeId = inserted[0].id;
+    const inserted = await tx.insert(bookingChanges).values({
+      bookingId: booking.id,
+      originalHostawayReservationId: booking.hostawayReservationId!,
+      originalPropertyId: booking.propertyId,
+      newPropertyId: params.propertyId,
+      originalCheckIn: booking.checkIn,
+      originalCheckOut: booking.checkOut,
+      newCheckIn: params.newCheckIn,
+      newCheckOut: params.newCheckOut,
+      originalTotalAmount: String(quote.originalTotal),
+      hostawayQuotedTotal: String(quote.hostawayQuotedTotal),
+      priceAdjustment: String(quote.priceAdjustment),
+      adjustmentReason: params.adjustmentReason?.trim().slice(0, 256) || null,
+      newTotalAmount: String(quote.total),
+      creditApplied: String(quote.creditApplied),
+      balanceDue: String(quote.balanceDue),
+      refundAmount: String(quote.refundAmount),
+      settlement: quote.refundAmount > 0 && params.settlementChoice === "credit" ? "credit_retained" : "none",
+    }).$returningId();
+    return inserted[0].id;
+  });
   const [change] = await db.select().from(bookingChanges).where(eq(bookingChanges.id, changeId)).limit(1);
   if (!change) throw new Error("Reservation change could not be saved");
 

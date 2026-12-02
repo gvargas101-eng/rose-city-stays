@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { cancellationCompletions } from "../drizzle/cancellation-schema";
 import {
   bookings,
   bookingCancellationPolicies,
@@ -75,13 +76,16 @@ function mockDb(existing?: any) {
   const links: any[] = [];
   const policies: any[] = [];
   const claimBindings: any[] = [];
+  const cancellations: any[] = [];
   let propertyActive = 0;
   let reservationSelected = 0;
   const db: any = {
     select: (projection?: any) => ({
       from: (table: any) => {
         const get = () =>
-          table === properties
+          table === cancellationCompletions
+            ? cancellations
+            : table === properties
             ? [
                 {
                   slug: "private",
@@ -132,7 +136,7 @@ function mockDb(existing?: any) {
     transaction: async (f: any) => f(db),
   };
   mocks.getDb.mockResolvedValue(db);
-  return { db, rows, receipts, links, policies, claimBindings };
+  return { db, rows, receipts, links, policies, claimBindings, cancellations };
 }
 describe("owner payment state and validation", () => {
   it("separates unpaid, partially paid, paid, and complimentary stays", () => {
@@ -412,6 +416,14 @@ describe("cross-token owner balance collection safety", () => {
       hasScheduledCollection: false,
       cancelled: false,
     });
+  });
+  it("blocks link issuance for an approved cancellation before provider reads", async () => {
+    const { cancellations, links } = mockDb(booking());
+    cancellations.push({ id: 1, bookingId: 7 });
+    await expect(createOwnerPaymentLink(7)).rejects.toThrow("cancellation has been approved");
+    expect(links).toHaveLength(0);
+    expect(mocks.state).not.toHaveBeenCalled();
+    expect(mocks.stripeSession).not.toHaveBeenCalled();
   });
   it("does not issue a replacement token while a revoked token's Stripe URL can still collect", async () => {
     const { links } = mockDb(booking());

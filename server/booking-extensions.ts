@@ -8,6 +8,7 @@ import {
   updateHostawayReservationForExtension,
 } from "./hostaway-booking";
 import { bookingExtensions, bookings } from "../drizzle/schema";
+import { withActiveBookingLock } from "./cancellation-guard";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2026-04-22.dahlia" });
 
@@ -102,24 +103,35 @@ export async function createAndCollectExtension(params: { bookingId: number; new
   const db = await getDb();
   if (!db) throw new Error("Database unavailable");
 
-  const [existing] = await db.select().from(bookingExtensions).where(and(
-    eq(bookingExtensions.bookingId, booking.id),
-    eq(bookingExtensions.newCheckOut, params.newCheckOut),
-  )).limit(1);
-  if (existing && ["pending", "paid", "payment_link_sent"].includes(existing.status)) {
-    throw new Error(`An extension through ${asDateOnly(params.newCheckOut)} already exists (${existing.status.replaceAll("_", " ")})`);
-  }
+  // The committed pending ledger prevents approval while PMS/payment work is
+  // in flight; inserting under the canonical lock closes the pre-insert race.
+  const extensionId = await withActiveBookingLock(db, booking.id, async tx => {
+    const [current] = await tx.select().from(bookings).where(eq(bookings.id, booking.id)).limit(1);
+    if (!current || current.status !== "confirmed" || current.bookingSource === "owner" ||
+      current.hostawayReservationId !== booking.hostawayReservationId || current.propertyId !== booking.propertyId ||
+      current.checkIn !== booking.checkIn || current.checkOut !== booking.checkOut ||
+      Number(current.totalAmount) !== Number(booking.totalAmount)) {
+      throw new Error("The reservation changed since this quote. Refresh the extension quote before collecting payment.");
+    }
+    const [existing] = await tx.select().from(bookingExtensions).where(and(
+      eq(bookingExtensions.bookingId, booking.id),
+      eq(bookingExtensions.newCheckOut, params.newCheckOut),
+    )).limit(1);
+    if (existing && ["pending", "paid", "payment_link_sent"].includes(existing.status)) {
+      throw new Error(`An extension through ${asDateOnly(params.newCheckOut)} already exists (${existing.status.replaceAll("_", " ")})`);
+    }
 
-  const inserted = await db.insert(bookingExtensions).values({
-    bookingId: booking.id,
-    hostawayReservationId: booking.hostawayReservationId!,
-    previousCheckOut: booking.checkOut,
-    newCheckOut: params.newCheckOut,
-    additionalNights,
-    amount: String(extensionAmount),
-    hostawayNewTotal: String(extendedTotal),
-  }).$returningId();
-  const extensionId = inserted[0].id;
+    const inserted = await tx.insert(bookingExtensions).values({
+      bookingId: booking.id,
+      hostawayReservationId: booking.hostawayReservationId!,
+      previousCheckOut: booking.checkOut,
+      newCheckOut: params.newCheckOut,
+      additionalNights,
+      amount: String(extensionAmount),
+      hostawayNewTotal: String(extendedTotal),
+    }).$returningId();
+    return inserted[0].id;
+  });
 
   try {
     await updateHostawayReservationForExtension({

@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import type Stripe from "stripe";
+import { bookings } from "../drizzle/schema";
+import { eq } from "drizzle-orm";
 
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
@@ -62,6 +64,7 @@ let inserts: string[];
 let updates: { table: string; values: any }[];
 let locks: string[];
 let queue: Promise<unknown>;
+let activeTransaction: boolean;
 const dialect = new MySqlDialect();
 function matches(row: any, condition: any) {
   if (!condition) return true;
@@ -136,11 +139,14 @@ function database() {
     transaction: (callback: any) => {
       const next = queue.then(async () => {
         const snapshot = structuredClone(rows);
+        activeTransaction = true;
         try {
           return await callback(db);
         } catch (error) {
           rows = snapshot;
           throw error;
+        } finally {
+          activeTransaction = false;
         }
       });
       queue = next.catch(() => undefined);
@@ -259,12 +265,14 @@ beforeEach(() => {
     site_settings: [],
     discount_code_uses: [],
     booking_cancellation_policies: [],
+    cancellation_completions: [],
     properties: [{ slug: "the-briar", cancellationPolicy: "Original property cancellation terms" }],
   };
   inserts = [];
   updates = [];
   locks = [];
   queue = Promise.resolve();
+  activeTransaction = false;
   mocks.getDb.mockResolvedValue(database());
   mocks.receipt.mockResolvedValue({ id: "charge_stripe", status: "paid" });
   mocks.state.mockResolvedValue({
@@ -350,6 +358,14 @@ describe("owner reservation balance checkout", () => {
     await checkout();
     expect(mocks.createSession).not.toHaveBeenCalled();
     expect(mocks.retrieveSession).toHaveBeenCalledTimes(2);
+  });
+  it("blocks approved cancellation before creating or reusing any Stripe checkout", async () => {
+    rows.cancellation_completions.push({ id: 1, bookingId: 42 });
+    await expect(checkout()).rejects.toThrow("cancellation has been approved");
+    expect(locks).toContain("bookings:update");
+    expect(mocks.state).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.retrieveSession).not.toHaveBeenCalled();
   });
   it.each(["cancelled", "pending", "failed"])(
     "rejects %s reservations before Stripe",
@@ -476,6 +492,7 @@ describe("owner Stripe receipt settlement", () => {
   it("preserves cancellation on a late paid session and creates no deposit", async () => {
     owner().status = "cancelled";
     owner().depositHoldAmount = "125.00";
+    rows.cancellation_completions.push({ id: 1, bookingId: 42 });
     const result = await confirmManualCheckoutSession(session());
     expect(result.bookingId).toBe(42);
     expect(owner().status).toBe("cancelled");
@@ -488,6 +505,17 @@ describe("owner Stripe receipt settlement", () => {
         .filter(update => update.table === "bookings")
         .every(update => !("status" in update.values))
     ).toBe(true);
+  });
+  it("records a late receipt during approved cancellation without authorizing a new hold", async () => {
+    owner().depositHoldAmount = "125.00";
+    rows.cancellation_completions.push({ id: 1, bookingId: 42 });
+    await confirmManualCheckoutSession(session());
+    expect(owner().paidAmount).toBe("900.00");
+    expect(owner().status).toBe("confirmed");
+    expect(link().status).toBe("paid");
+    expect(rows.owner_booking_payments).toHaveLength(2);
+    expect(mocks.createIntent).not.toHaveBeenCalled();
+    expect(mocks.retrieveSession).not.toHaveBeenCalled();
   });
   it("records only the issued amount if an external receipt arrives while Stripe checkout was open", async () => {
     owner().paidAmount = "400.00";
@@ -590,6 +618,49 @@ describe("owner Stripe receipt settlement", () => {
       })
     );
     expect(owner().depositHoldAmount).toBe("125");
+  });
+  it("serializes a cancellation claim behind deposit creation and its saved intent", async () => {
+    owner().depositHoldAmount = "125.00";
+    mocks.retrieveSession.mockResolvedValue({ ...session(), payment_intent: {
+      payment_method: { id: "pm_synthetic" }, customer: "cus_owner",
+    } });
+    const db = await mocks.getDb();
+    let claim: Promise<unknown> | undefined;
+    let claimReached = false;
+    mocks.createIntent.mockImplementationOnce(async () => {
+      expect(activeTransaction).toBe(true);
+      expect(locks).toContain("bookings:update");
+      claim = db.transaction(async (tx: any) => {
+        await tx.select().from(bookings).where(eq(bookings.id, 42)).limit(1).for("update");
+        claimReached = true;
+        expect(owner().depositHoldIntentId).toBe("pi_synthetic_hold");
+        expect(owner().depositHoldStatus).toBe("authorized");
+        rows.cancellation_completions.push({ id: 1, bookingId: 42 });
+        owner().status = "cancelled";
+      });
+      await Promise.resolve();
+      expect(claimReached).toBe(false);
+      return { id: "pi_synthetic_hold", status: "requires_capture" };
+    });
+    await confirmManualCheckoutSession(session());
+    await claim;
+    expect(claimReached).toBe(true);
+    expect(owner().status).toBe("cancelled");
+    expect(mocks.createIntent).toHaveBeenCalledOnce();
+  });
+  it("blocks a website hold if cancellation arrives after paid confirmation but before deposit authorization", async () => {
+    owner().bookingSource = "website";
+    owner().depositHoldAmount = "125.00";
+    mocks.retrieveIntent.mockResolvedValue({ status: "succeeded", amount: 90000, currency: "usd" });
+    mocks.notify.mockImplementationOnce(async () => {
+      owner().status = "cancelled";
+      return true;
+    });
+    await confirmStripeCheckoutSession({ ...session(), client_reference_id: "42", metadata: {} } as any);
+    expect(owner().status).toBe("cancelled");
+    expect(mocks.createIntent).not.toHaveBeenCalled();
+    expect(mocks.retrieveSession).not.toHaveBeenCalled();
+    expect(owner().depositHoldStatus).toBeNull();
   });
   it("does not record a fake deposit hold when no saved card exists", async () => {
     owner().depositHoldAmount = "125.00";

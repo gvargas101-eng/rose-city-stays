@@ -23,6 +23,7 @@ import { validateManualBookingAmounts } from "../shared/manualBookingAmounts";
 import { syncOwnerReceiptToHostaway } from "./owner-booking-payments";
 import { buildCancellationPolicySnapshot } from "./booking-cancellation-policy";
 import { reconcileDiscountClaims, releaseDiscountClaim, reserveDiscount, settleOwnerDiscountClaim } from "./discount-claims";
+import { assertNoCancellationOperation } from "./cancellation-guard";
 
 const money = z.number().finite().min(0).max(9999999.99);
 export const ownerBookingInput = z.object({
@@ -200,6 +201,7 @@ export async function createOwnerPaymentLink(
           "Only an active, confirmed owner reservation can have a balance link.",
       });
     }
+    await assertNoCancellationOperation(tx, booking.id);
     const balanceDue = ownerPaymentSummary(
       Number(booking.totalAmount),
       Number(booking.paidAmount ?? 0)

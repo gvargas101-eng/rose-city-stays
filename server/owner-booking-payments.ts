@@ -15,6 +15,7 @@ import {
   recordHostawayOwnerReceipt,
 } from "./hostaway-booking";
 import { notifyOwner } from "./_core/notification";
+import { assertNoCancellationOperation } from "./cancellation-guard";
 
 /** All settlement comparisons use integer cents. Credits change totalAmount, never paidAmount. */
 function cents(value: string | number | null | undefined): number {
@@ -119,6 +120,7 @@ export async function createOwnerBalanceCheckout(params: {
       });
     }
     const balance = validateOwnerBalanceLink(booking, link);
+    await assertNoCancellationOperation(tx, booking.id);
     const amount = cents(balance.balanceDue);
     try {
       const state = await getHostawayOwnerPaymentState(

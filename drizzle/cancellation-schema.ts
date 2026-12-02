@@ -37,3 +37,29 @@ export const cancellationRequestLimits = mysqlTable("cancellation_request_limits
 }, table => [index("cancellation_request_limits_expiry_idx").on(table.expiresAt)]);
 
 export type CancellationRequest = typeof cancellationRequests.$inferSelect;
+
+/** Owner approval and independently recoverable provider/email steps; one operation per canonical booking. */
+export const cancellationCompletions = mysqlTable("cancellation_completions", {
+  id: int("id").autoincrement().primaryKey(),
+  requestId: int("requestId").notNull().unique(),
+  bookingId: int("bookingId").notNull().unique(),
+  hostawayReservationId: varchar("hostawayReservationId", { length: 64 }).notNull(),
+  quoteJson: text("quoteJson").notNull(),
+  approvedBy: varchar("approvedBy", { length: 128 }).notNull(),
+  approvedAt: bigint("approvedAt", { mode: "number" }).notNull(),
+  notes: text("notes").notNull(),
+  partialCompletionApproved: int("partialCompletionApproved").notNull().default(0),
+  state: varchar("state", { length: 32 }).notNull().default("in_progress"),
+  reservation: varchar("reservation", { length: 32 }).notNull().default("pending"),
+  refund: varchar("refund", { length: 32 }).notNull().default("pending"),
+  refundId: varchar("refundId", { length: 256 }),
+  collections: varchar("collections", { length: 32 }).notNull().default("pending"),
+  deposit: varchar("deposit", { length: 32 }).notNull().default("pending"),
+  guestEmail: varchar("guestEmail", { length: 32 }).notNull().default("pending"),
+  ownerEmail: varchar("ownerEmail", { length: 32 }).notNull().default("pending"),
+  guestMessageId: varchar("guestMessageId", { length: 256 }),
+  ownerMessageId: varchar("ownerMessageId", { length: 256 }),
+  error: text("error"),
+  leaseToken: varchar("leaseToken", { length: 64 }),
+  leaseUntil: bigint("leaseUntil", { mode: "number" }),
+});
