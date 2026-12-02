@@ -26,9 +26,12 @@ export interface CancellationCompletionResult {
 
 export interface CancellationPreview {
   requestId: number;
+  /** Preserved request timestamp; optional only for operations saved before this field existed. */
+  requestedAt?: number;
   booking: {
     id: number;
     propertyId: string;
+    propertyName?: string;
     guestName: string;
     guestEmail: string;
     checkIn: number;

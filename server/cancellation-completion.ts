@@ -8,6 +8,7 @@ import {
   bookingChanges,
   bookingExtensions,
   manualBookingLinks,
+  properties,
   siteSettings,
   type Booking,
 } from "../drizzle/schema";
@@ -197,28 +198,45 @@ export async function previewCancellation(input: {
     );
   if (["declined", "resolved"].includes(request.status))
     throw fail("This request is already closed.");
-  const [reservation, charges, policies, links, changes, extensions] =
-    await Promise.all([
-      readCancellationReservation(booking.hostawayReservationId),
-      readCancellationCharges(booking.hostawayReservationId),
-      db
-        .select()
-        .from(bookingCancellationPolicies)
-        .where(eq(bookingCancellationPolicies.bookingId, booking.id))
-        .limit(1),
-      db
-        .select()
-        .from(manualBookingLinks)
-        .where(eq(manualBookingLinks.bookingId, booking.id)),
-      db
-        .select()
-        .from(bookingChanges)
-        .where(eq(bookingChanges.bookingId, booking.id)),
-      db
-        .select()
-        .from(bookingExtensions)
-        .where(eq(bookingExtensions.bookingId, booking.id)),
-    ]);
+  const [
+    reservation,
+    charges,
+    policies,
+    links,
+    changes,
+    extensions,
+    propertyRows,
+  ] = await Promise.all([
+    readCancellationReservation(booking.hostawayReservationId),
+    readCancellationCharges(booking.hostawayReservationId),
+    db
+      .select()
+      .from(bookingCancellationPolicies)
+      .where(eq(bookingCancellationPolicies.bookingId, booking.id))
+      .limit(1),
+    db
+      .select()
+      .from(manualBookingLinks)
+      .where(eq(manualBookingLinks.bookingId, booking.id)),
+    db
+      .select()
+      .from(bookingChanges)
+      .where(eq(bookingChanges.bookingId, booking.id)),
+    db
+      .select()
+      .from(bookingExtensions)
+      .where(eq(bookingExtensions.bookingId, booking.id)),
+    db
+      .select({ name: properties.name })
+      .from(properties)
+      .where(
+        and(
+          eq(properties.slug, booking.propertyId),
+          eq(properties.hostawayListingId, booking.hostawayListingId)
+        )
+      )
+      .limit(1),
+  ]);
   verifyMatch(booking, reservation);
   const blockers: string[] = [];
   if (isHostawayReservationCancelled(reservation))
@@ -332,9 +350,11 @@ export async function previewCancellation(input: {
     );
   const quote: SavedQuote = {
     requestId: request.id,
+    requestedAt: request.requestedAt,
     booking: {
       id: booking.id,
       propertyId: booking.propertyId,
+      propertyName: propertyRows[0]?.name?.trim() || booking.propertyId,
       guestName: booking.guestName,
       guestEmail: email(booking.guestEmail),
       checkIn: booking.checkIn,
@@ -779,6 +799,10 @@ export async function resumeCancellation(
       const messages = formatCancellationEmails({
         ...quote.booking,
         bookingId: op.bookingId,
+        // Older saved quotes already preserve this timestamp inside their signed fingerprint.
+        requestedAt:
+          quote.requestedAt ?? JSON.parse(quote.fingerprint).requestedAt,
+        refundPercent: quote.policy.refundPercent,
         policyText: quote.policy.text,
         refundCents: quote.finance.refundCents,
         refundStatus:

@@ -86,6 +86,14 @@ const defaultOperation = (): Row => ({
 /** No connection strings or drivers. Predicates, transaction row reads, and conditional writes are evaluated locally. */
 function memoryDb() {
   const tables: Record<string, Row[]> = {
+    properties: [
+      {
+        id: 1,
+        slug: "the-briar",
+        name: "The Briar House",
+        hostawayListingId: 987,
+      },
+    ],
     bookings: [
       {
         id: 42,
@@ -408,6 +416,13 @@ describe("cancellation preview and explicit approval", () => {
       "owner@example.com",
     ]);
     expect(mocks.sendEmail.mock.calls[0][0].text).toContain("$800.00");
+    expect(mocks.sendEmail.mock.calls[0][0].subject).toContain(
+      "The Briar House"
+    );
+    expect(mocks.sendEmail.mock.calls[0][0].text).toContain("December 2, 2026");
+    expect(mocks.sendEmail.mock.calls[0][0].text).toContain("100%");
+    expect(quote.requestedAt).toBe(NOW);
+    expect(quote.booking.propertyName).toBe("The Briar House");
     expect(mem.booking.status).toBe("cancelled");
     expect(mem.request).toMatchObject({
       status: "resolved",
@@ -424,6 +439,41 @@ describe("cancellation preview and explicit approval", () => {
     expect(mocks.stripe.refunds.create).toHaveBeenCalledTimes(1);
     expect(mocks.sendEmail).toHaveBeenCalledTimes(2);
     expect(mem.locks).toContain("cancellation_completions");
+  });
+  it.each([13, 7])(
+    "sends the saved 50%% nightly refund for a request %i days before arrival",
+    async days => {
+      mem.request.requestedAt = ARRIVAL - days * 86400000 + 18 * 3600000;
+      mocks.verifyRefund.mockResolvedValue({
+        refundCents: 40000,
+        nightlyCents: 80000,
+        paidCents: 103000,
+        paymentIntentId: "pi_original",
+      });
+      mocks.stripe.refunds.create.mockResolvedValue({
+        id: "re_half",
+        amount: 40000,
+        currency: "usd",
+        status: "succeeded",
+      });
+      const quote = await previewCancellation({ requestId: 9, bookingId: 42 });
+      expect(quote.policy.refundPercent).toBe(50);
+      await approveCancellation(approval(quote), "owner-test");
+      const message = mocks.sendEmail.mock.calls[0][0];
+      expect(message.text).toContain(`${days} days before check-in`);
+      expect(message.text).toContain(
+        "50% refund of your nightly accommodation charges, after any discounts, totaling $400.00"
+      );
+      expect(message.text).not.toContain(
+        "100% refund of your nightly accommodation charges"
+      );
+    }
+  );
+  it("never substitutes another Hostaway property's display name for the booking", async () => {
+    mem.tables.properties[0].hostawayListingId = 12345;
+    const quote = await previewCancellation({ requestId: 9, bookingId: 42 });
+    expect(quote.booking.propertyName).toBe("the-briar");
+    expectNoSideEffects();
   });
   it.each(["manual link", "moved stay", "extension", "owner collection"])(
     "requires documented finance for %s rather than applying automatic receipt allocation",
@@ -573,6 +623,37 @@ describe("cancellation preview and explicit approval", () => {
 });
 
 describe("durable cancellation resume and truthful step states", () => {
+  it("fills email fields from the approved snapshot, not later edits or the send date", async () => {
+    await seedOperation();
+    mem.tables.properties[0].name = "Renamed After Approval";
+    mem.request.requestedAt = ARRIVAL - 2 * 86400000;
+    vi.mocked(Date.now).mockReturnValue(NOW + 3 * 86400000);
+    await resumeCancellation(9);
+    const message = mocks.sendEmail.mock.calls[0][0];
+    expect(message.subject).toContain("The Briar House");
+    expect(message.subject).not.toContain("Renamed After Approval");
+    expect(message.text).toContain("December 2, 2026");
+    expect(message.text).toContain(
+      "100% refund of your nightly accommodation charges"
+    );
+  });
+  it("recovers request-date context from the fingerprint of a legacy saved operation", async () => {
+    const row = await seedOperation();
+    const saved = JSON.parse(row.quoteJson);
+    delete saved.requestedAt;
+    delete saved.booking.propertyName;
+    row.quoteJson = JSON.stringify(saved);
+    await resumeCancellation(9);
+    const message = mocks.sendEmail.mock.calls[0][0];
+    expect(message.text).toContain("December 2, 2026");
+    expect(message.text).toContain("the-briar");
+    expect(message.text).toContain(
+      "100% refund of your nightly accommodation charges"
+    );
+    expect(message.text).not.toMatch(
+      /undefined|\[Property Name\]|\[Request Date\]/
+    );
+  });
   it("reuses the operation-owned provider refund on retry instead of creating another payment", async () => {
     await seedOperation();
     mocks.stripe.refunds.list.mockResolvedValue({

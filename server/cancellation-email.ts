@@ -1,6 +1,11 @@
 import { isIP } from "node:net";
 import type { Transporter } from "nodemailer";
 import {
+  cancellationDaysBeforeArrival,
+  cancellationRefundPercent,
+} from "../shared/cancellationCompletion";
+import { FUTURE_DIRECT_CANCELLATION_POLICY_TEXT } from "../shared/cancellationPolicy";
+import {
   getGoogleCancellationAccessToken,
   getGoogleCancellationEmailStatus,
   GOOGLE_MAILBOX,
@@ -232,9 +237,13 @@ export async function sendCancellationEmail(input: {
 export interface CancellationEmailInput {
   guestName: string;
   propertyId: string;
+  propertyName?: string | null;
   checkIn: number;
   checkOut: number;
   bookingId: number;
+  requestedAt?: number | null;
+  /** Saved reviewed percentage; null for historical/manual decisions, never guessed from today's terms. */
+  refundPercent?: number | null;
   policyText: string | null;
   refundCents: number | null;
   refundStatus: string;
@@ -262,6 +271,66 @@ function stayDate(timestamp: number): string {
     month: "long",
     day: "numeric",
   }).format(timestamp);
+}
+
+function requestContext(input: CancellationEmailInput): {
+  text: string;
+  days: number | null;
+} {
+  if (input.requestedAt == null) return { text: "", days: null };
+  if (
+    !Number.isFinite(input.requestedAt) ||
+    !Number.isFinite(new Date(input.requestedAt).getTime())
+  )
+    throw new Error("Invalid cancellation request date.");
+  const requestedDate = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  }).format(input.requestedAt);
+  const days = cancellationDaysBeforeArrival(input.checkIn, input.requestedAt);
+  const timing =
+    days > 0
+      ? `${days} ${days === 1 ? "day" : "days"} before check-in`
+      : days === 0
+        ? "on your check-in date"
+        : `${Math.abs(days)} ${days === -1 ? "day" : "days"} after check-in`;
+  return {
+    text: `We received your cancellation request on ${requestedDate}, ${timing}. This uses the original request date in Tyler, Texas (Central Time), not the approval or email date.`,
+    days,
+  };
+}
+
+function refundEligibilityText(
+  input: CancellationEmailInput,
+  days: number | null
+): string {
+  // The saved decision is authoritative. Never turn an amount or current policy into legacy eligibility.
+  if (
+    input.policyText?.trim() !== FUTURE_DIRECT_CANCELLATION_POLICY_TEXT ||
+    days === null ||
+    input.refundPercent == null ||
+    input.refundPercent !== cancellationRefundPercent(days) ||
+    input.refundCents == null
+  )
+    return "";
+  if (input.refundPercent === 0) {
+    if (
+      input.refundCents !== 0 ||
+      !["verified", "not_required"].includes(input.refundStatus)
+    )
+      return "";
+    return "Because your cancellation was requested fewer than seven days before check-in or on/after the check-in date, no refund is due under your booking's cancellation policy. Your accommodation charges, cleaning fees, and taxes are non-refundable.";
+  }
+  if (input.refundCents === 0) return "";
+  const amount = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(input.refundCents / 100);
+  return input.refundPercent === 100
+    ? `Based on the cancellation policy associated with your booking, your cancellation qualifies for a 100% refund of your nightly accommodation charges, after any discounts, totaling ${amount}. Cleaning fees and taxes are non-refundable and are not included in this amount.`
+    : `Based on the cancellation policy associated with your booking, your cancellation qualifies for a 50% refund of your nightly accommodation charges, after any discounts, totaling ${amount}. The remaining accommodation charges, cleaning fees, and taxes are non-refundable.`;
 }
 
 function rentalRefundText(input: CancellationEmailInput): string {
@@ -323,36 +392,49 @@ export function formatCancellationEmails(input: CancellationEmailInput): {
     throw new Error("Invalid cancellation email booking details.");
   const confirmed = input.reservationStatus === "verified";
   const booking = `Booking #${input.bookingId}`;
-  const stay = `${singleLine(input.propertyId)} | ${stayDate(input.checkIn)} – ${stayDate(input.checkOut)}`;
+  const propertyName = singleLine(input.propertyName || "").slice(0, 256);
+  const stay = `${propertyName || singleLine(input.propertyId)} | ${stayDate(input.checkIn)} – ${stayDate(input.checkOut)}`;
   const reservation = confirmed
     ? "Your reservation cancellation has been confirmed."
     : "Your cancellation request is being reviewed. The reservation cancellation has not been verified; do not assume the reservation is canceled.";
+  const request = requestContext(input);
+  const eligibility = refundEligibilityText(input, request.days);
   const refund = rentalRefundText(input);
   const collections = collectionText(input.collectionsStatus);
   const deposit = depositText(input.depositStatus);
   const policy = input.policyText?.trim()
     ? `Booked policy used for this cancellation review:\n${input.policyText.trim()}`
     : "The applicable booked policy requires follow-up; current policies are not applied retroactively.";
-  const subject = confirmed
+  const subjectBase = confirmed
     ? `Cancellation confirmed — ${booking}`
     : `Cancellation update — ${booking}`;
+  const subject = propertyName
+    ? `${confirmed ? "Cancellation confirmed" : "Cancellation update"} — ${propertyName} | ${booking}`
+    : subjectBase;
   const details = [
     booking,
     stay,
     reservation,
+    request.text,
+    eligibility,
     refund,
     collections,
     deposit,
     policy,
-  ];
+  ].filter(Boolean);
   return {
     guest: {
       subject,
       text: [
-        `Hello ${singleLine(input.guestName) || "Guest"},`,
+        `Hi ${singleLine(input.guestName) || "Guest"},`,
+        "We're sorry your plans have changed.",
         ...details,
-        "Please reply if you have any questions. Refund, collection, and deposit follow-up are separate from the reservation cancellation.",
+        "If you have any questions about your cancellation, please reply to this email. Refund, collection, and deposit follow-up are separate from the reservation cancellation.",
+        "We appreciate you choosing Rose City Stays and hope to welcome you another time.",
+        "Warmly,",
         "Rose City Stays",
+        GOOGLE_MAILBOX,
+        "www.rosecitystays.com",
       ].join("\n\n"),
     },
     owner: {
@@ -366,7 +448,7 @@ export function formatCancellationEmails(input: CancellationEmailInput): {
         `Rental refund amount (USD cents): ${input.refundCents === null ? "unknown — manual follow-up required" : input.refundCents}`,
         `Future collections status: ${singleLine(input.collectionsStatus)}`,
         `Security deposit status: ${singleLine(input.depositStatus)}`,
-        "Verify all outstanding financial and deposit steps before considering the workflow complete. SMTP acceptance is not proof of inbox delivery.",
+        "Verify all outstanding financial and deposit steps before considering the workflow complete. Email-provider acceptance is not proof of inbox delivery.",
         `Review and follow up: ${ADMIN_URL}`,
       ].join("\n\n"),
     },

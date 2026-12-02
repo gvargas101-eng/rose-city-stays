@@ -84,6 +84,8 @@ const mail = { to: "guest@example.com", subject: "Cancellation update", text: "O
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("CANCELLATION_GOOGLE_CLIENT_ID", undefined);
+  vi.stubEnv("CANCELLATION_GOOGLE_CLIENT_SECRET", undefined);
   for (const [key, value] of Object.entries(ENV)) vi.stubEnv(key, value);
   smtp.createTransport.mockReset().mockReturnValue({ sendMail: smtp.sendMail, close: smtp.close });
   smtp.sendMail.mockReset().mockImplementation(async (options: { to: string }) => ({ accepted: [options.to], rejected: [], messageId: "provider-id" }));
@@ -307,7 +309,7 @@ describe("truthful cancellation outcome email templates", () => {
     expect(owner.text).toContain("Future collections status: follow_up");
     expect(owner.text).toContain("Security deposit status: uncertain");
     expect(owner.text).toContain("https://www.rosecitystays.com/admin/cancellation-requests");
-    expect(owner.text).toContain("SMTP acceptance is not proof of inbox delivery");
+    expect(owner.text).toContain("Email-provider acceptance is not proof of inbox delivery");
     expect(owner.text).not.toContain("workflow is complete");
   });
 
