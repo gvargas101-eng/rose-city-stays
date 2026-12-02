@@ -34,7 +34,7 @@
 - [x] Add clear two-character search instructions, loading/error/retry/empty states, keyboard selection, safe contact autofill, and an owner-only import/refresh button with accurate status/count labels.
 - [x] Verify real lowercase/uppercase partial-name and formatted-phone database searches; preserve Alamo Crossing active=0 and the existing 35 website bookings.
 - [x] Pass 34 test files / 271 tests, TypeScript, production build, and diff checks; live samples verify 10 names, 5 emails, and 8 formatted phone numbers without exposing contact data. Admin UI is covered by mocked rendering/interaction tests; no authenticated live-browser session was available.
-- [ ] Publish the tested guest-search checkpoint to activate the new matching and form controls on the live site. Historical contact data is already imported.
+- [x] Publish the tested guest-search checkpoint to activate the new matching and form controls on the live site. Historical contact data is already imported.
 
 ## Actual Owner-Created Reservations (Nov 23, 2026)
 
@@ -45,7 +45,7 @@
 - [x] Collect only the existing reservation's remaining balance; prevent duplicate booking/payment events and competing Hostaway or Stripe collections.
 - [x] Show owner payment state and received revenue; enforce non-bypassed guest acknowledgments and never label an unplaced deposit as authorized.
 - [x] Keep cancellations sticky and disable legacy owner move/extension controls that assume fully paid reservations.
-- [ ] Publish the tested actual owner-booking checkpoint to activate this new workflow on the live site.
+- [x] Publish the tested actual owner-booking checkpoint to activate this new workflow on the live site.
 
 ## Manual Booking Credits & Cancellation Repair (Nov 2026)
 
@@ -55,7 +55,7 @@
 - [x] Separate cancellation status from manual-link payment status, support provider cancellation variants, and keep canceled reservations visible.
 - [x] Add bounded owner-triggered Hostaway status refresh and prevent delayed paid Stripe confirmations from reviving canceled stays.
 - [x] Reconcile 31 existing linked reservations; correct two stale canonical booking statuses without refunds, holds, or Hostaway reservation mutations.
-- [ ] Publish the new tested checkpoint to activate the new UI and server behavior on the live website (private Alamo Crossing remains hidden).
+- [x] Publish the new tested checkpoint to activate the new UI and server behavior on the live website (private Alamo Crossing remains hidden).
 
 ## Manual Booking Discount Controls (Aug 2026)
 
@@ -647,4 +647,15 @@
 - [x] Stage only the existing hidden property 90001 with verified content, 15 photos and 76 amenities; preserve its stable slug, cancellation policy, owner pet setting, and all other listings/reservations.
 - [x] Add public fallback content, truthful New listing badges, correct canonical slug/SEO/sitemap, dynamic active property counts and corporate inquiry option.
 - [x] Validate desktop/mobile layouts and no real reservation/payment submissions in visual testing.
-- [ ] Publish the tested checkpoint, then activate Alamo Crossing and verify it is publicly listed with 12 active properties.
+- [x] Publish the tested checkpoint, then activate Alamo Crossing and verify it is publicly listed with 12 active properties.
+
+Release verified November 28, 2026: published checkpoint 9bd6c957 confirmed in production assets. Alamo Crossing property90001/Hostaway630308 activated only after publication; live public API shows12activeproperties,15correctphotos,3BR/2BA/sleeps8,$125cleaning and preserved14/7policy. Real desktop1280/mobile390 checks pass for photos,canonicalslug,Newlistingbadge,collectioncount and corporate inquiry option, with0pageerrors/0mutations. Final test suite524tests/48files,TypeScript/build/diffchecks pass. Earlier publishing checklist entries are complete because this deployed checkpoint includes their code. Earlier hidden-property status was intentional until the owner approved this launch.
+
+## Email-first cancellation requests — Dec 2, 2026
+- [x] Guests enter only their booking email to find current/upcoming direct website and owner-created reservations, choose a property/date range, and have the reference filled automatically; no required reference input. Keep current stays visible through Tyler's local checkout date.
+- [x] Keep results limited to property and stay dates, normalize email, bound and rate-limit lookup, and allow an email-only owner-review request when no stay is found or lookup fails. Email is not proof of identity.
+- [x] Preserve guest acknowledgment, original booked cancellation terms, admin-only original-contact verification, duplicate/abuse protection, and request-only behavior: no automatic cancellation, refund, or deposit release.
+- [x] Validate the changed flow with synthetic desktop/mobile data and interactions; 564 tests/50 files pass, plus TypeScript, production build and diff checks. No real cancellation requests, bookings or financial actions were created. Read-only checks confirm existing database columns, limiter table and12 active properties.
+- [ ] Save and confirm publication of the changed flow; publication status is separate from the passing Preview/tests.
+
+Migration preparation: preserve the original repository and prior todo edits, run the existing pnpm dev command under managed runtime on3000, add the existing route manifest and logo metadata. Add a missing Dockerfile (Node22/pnpm10.4.1, unchanged build/start) and explicit required build-script policy. Preserve browser login settings using a public-only runtime config endpoint; private credentials remain runtime-only. These changes do not alter listing, reservation, Stripe or Hostaway configuration.

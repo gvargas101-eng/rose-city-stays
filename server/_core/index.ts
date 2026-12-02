@@ -42,6 +42,17 @@ async function startServer() {
   const app = express();
   const server = createServer(app);
 
+  // Browser-safe configuration is resolved at runtime, never from private build credentials.
+  app.get("/api/public-config.js", (_req, res) => {
+    const config = {
+      appId: process.env.VITE_APP_ID || process.env.MANUS_PROJECT_ID || "",
+      oauthPortalUrl: process.env.VITE_OAUTH_PORTAL_URL || process.env.MANUS_OAUTH_PORTAL_URL || "",
+    };
+    res.type("application/javascript").set("Cache-Control", "no-store").send(
+      `window.__ROSE_CITY_PUBLIC_CONFIG__=${JSON.stringify(config).replace(/</g, "\\u003c")};`,
+    );
+  });
+
   // ── Stripe webhook — MUST be registered BEFORE express.json() ──────────────
   // Stripe requires the raw request body for signature verification.
   const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {

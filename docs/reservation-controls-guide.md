@@ -8,7 +8,9 @@ Contacts and itemized website charges appear only when the exact reservation is 
 
 ## Guest cancellation requests
 
-Direct-booking guests can use **My Bookings → Request cancellation**, or `/request-cancellation`. They enter their confirmation reference, booking email and reason, then acknowledge that this is a request only. They do not receive other guests' booking details or an automatic cancellation/refund.
+Direct-booking guests can use **My Bookings → Request cancellation**, or `/request-cancellation`. They enter the email used for booking and click **Find my reservation**. Current/upcoming website reservations appear with property and stay dates only. A single result is selected automatically; if several appear, the guest chooses the stay. Its website reference is included automatically—there is no required reference field.
+
+If the stay is not listed or lookup is unavailable, the guest can send an **email-only request** and optionally describe the property/dates in the reason. The queue labels these as **Email lookup — host to locate reservation**. The lookup includes website and owner-created direct reservations, is normalized, bounded to 20 results, and rate-limited to 10 lookups per email and 60 per IP each hour. Stays remain findable through their checkout date in Tyler (America/Chicago); it excludes earlier-ended, canceled, failed, pending-checkout, and unlinked records. It does not query other booking platforms or disclose contacts, prices, payment data, door codes, or ID documents. Email alone is not identity verification: someone who knows a booking email could view these limited property/date results. The guest must still acknowledge request-only handling, and the host must verify the original contact before acting.
 
 Review requests under **Admin → Cancellation Requests**. Verify the requester through the **original contact on the reservation in Hostaway**, not just the email or phone typed into the form. Review the policy agreed to at booking and actual payment receipts. The form submission time is preserved for your review.
 

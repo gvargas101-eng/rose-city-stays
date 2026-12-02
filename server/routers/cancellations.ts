@@ -1,15 +1,56 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { cancellationRequestLimits, cancellationRequests } from "../../drizzle/cancellation-schema";
+import { bookings } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import { ENV } from "../_core/env";
-import { cancellationRequestInput, prepareRequest, receiveRequest } from "../cancellation-requests";
+import { CANCELLATION_LOOKUP_LIMIT, cancellationLookupDateFloor, cancellationLookupInput, cancellationRequestInput, consumeRateLimits, prepareLookup, prepareRequest, receiveRequest } from "../cancellation-requests";
 
 const unavailable = () => new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Requests are temporarily unavailable. Please contact Rose City Stays at (903) 714-4305." });
 
 export const cancellationsRouter = router({
+  lookup: publicProcedure.input(cancellationLookupInput).mutation(async ({ input, ctx }) => {
+    try {
+      const db = await getDb();
+      if (!db) throw unavailable();
+      // An email match is not identity verification. Never use forwarded headers as an IP authority.
+      const ip = ctx.req.ip || ctx.req.socket?.remoteAddress || "unknown";
+      const now = Date.now();
+      const prepared = prepareLookup(input, ip, ENV.cookieSecret, now);
+      const throttled = await db.transaction(async tx => consumeRateLimits(prepared.buckets, {
+        incrementBucket: async bucket => {
+          await tx.insert(cancellationRequestLimits).values({ bucketKey: bucket.key, attempts: 1, expiresAt: bucket.expiresAt })
+            .onDuplicateKeyUpdate({ set: { attempts: sql`${cancellationRequestLimits.attempts} + 1` } });
+          const [row] = await tx.select({ attempts: cancellationRequestLimits.attempts }).from(cancellationRequestLimits)
+            .where(eq(cancellationRequestLimits.bucketKey, bucket.key)).for("update");
+          return row.attempts;
+        },
+      }));
+      // Throw only after commit so throttled lookup attempts remain durably counted.
+      if (throttled) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many requests. Please try again later or call (903) 714-4305." });
+      const rows = await db.select({
+        id: bookings.id, propertyId: bookings.propertyId, checkIn: bookings.checkIn, checkOut: bookings.checkOut,
+      }).from(bookings).where(and(
+        sql`lower(trim(${bookings.guestEmail})) = ${prepared.bookingEmail}`,
+        inArray(bookings.bookingSource, ["website", "owner"]),
+        inArray(bookings.status, ["paid", "confirmed"]),
+        isNotNull(bookings.hostawayReservationId),
+        sql`trim(${bookings.hostawayReservationId}) <> ''`,
+        gte(bookings.checkOut, cancellationLookupDateFloor(now)),
+      )).orderBy(asc(bookings.checkIn), desc(bookings.id)).limit(CANCELLATION_LOOKUP_LIMIT + 1);
+      return {
+        reservations: rows.slice(0, CANCELLATION_LOOKUP_LIMIT).map(row => ({
+          id: row.id, propertyId: row.propertyId, checkIn: row.checkIn, checkOut: row.checkOut,
+        })),
+        hasMore: rows.length > CANCELLATION_LOOKUP_LIMIT,
+      };
+    } catch (error) {
+      if (error instanceof TRPCError) throw error;
+      throw unavailable();
+    }
+  }),
   submit: publicProcedure.input(cancellationRequestInput).mutation(async ({ input, ctx }) => {
     try {
       const db = await getDb();
