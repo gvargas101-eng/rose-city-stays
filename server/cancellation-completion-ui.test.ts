@@ -127,12 +127,14 @@ vi.mock("@/components/ui/dialog", () => ({
     markCompositionEnd: () => {},
   }),
   Dialog: ({ open, children }: any) => (open ? children : null),
-  DialogContent: ({ children }: any) =>
-    React.createElement("div", { role: "dialog" }, children),
+  DialogContent: ({ children, className }: any) =>
+    React.createElement("div", { role: "dialog", className }, children),
   DialogDescription: ({ children }: any) =>
     React.createElement("p", {}, children),
-  DialogFooter: ({ children }: any) => React.createElement("div", {}, children),
-  DialogHeader: ({ children }: any) => React.createElement("div", {}, children),
+  DialogFooter: ({ children, className }: any) =>
+    React.createElement("div", { className }, children),
+  DialogHeader: ({ children, className }: any) =>
+    React.createElement("div", { className }, children),
   DialogTitle: ({ children }: any) => React.createElement("h2", {}, children),
 }));
 import {
@@ -509,7 +511,7 @@ describe("cancellation approval safety and truthful status", () => {
     expect(html).toContain("Cancel this reservation</button>");
     expect(html).not.toContain('role="dialog"');
     expect(byId("cancellation-review-7")).toBeUndefined();
-    expect(byText("Cancel reservation & notify")).toBeUndefined();
+    expect(byText("Continue to final confirmation")).toBeUndefined();
     expect(mocks.preview.mutate).not.toHaveBeenCalled();
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
     expect(mocks.resume.mutate).not.toHaveBeenCalled();
@@ -551,6 +553,16 @@ describe("cancellation approval safety and truthful status", () => {
     expect(byId("cancellation-review-7").type).toBe("div");
     expect(expanded).toContain('id="cancellation-review-7"');
     expect(expanded).not.toContain('role="dialog"');
+    expect(expanded).toContain("Not canceled yet");
+    expect(expanded).toContain(
+      "Opening this request only prepares the review."
+    );
+    expect(expanded).toContain("Verify the original guest contact");
+    expect(expanded).toContain("continue to final confirmation");
+    expect(expanded).toContain("select Confirm cancellation now");
+    expect(expanded).toContain("to submit the actual cancellation");
+    expect(expanded).not.toContain("Confirm cancellation now</button>");
+    expect(byText("Continue to final confirmation")).toBeUndefined();
     expect(byText("Cancel this reservation")).toBeUndefined();
     expect(mocks.query).toHaveBeenLastCalledWith(
       { requestId: 7 },
@@ -574,12 +586,93 @@ describe("cancellation approval safety and truthful status", () => {
     const previewHtml = render();
     expect(previewHtml).toContain("Exact reservation to cancel");
     expect(previewHtml).toContain("HA-400");
+    expect(previewHtml).toContain("Not canceled yet");
     expect(previewHtml).not.toContain('role="dialog"');
-    expect(byText("Cancel reservation & notify").props.disabled).toBe(true);
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
     expect(mocks.resume.mutate).not.toHaveBeenCalled();
     expect(mocks.external.mutate).not.toHaveBeenCalled();
     expect(mocks.email.mutate).not.toHaveBeenCalled();
+  });
+  it("puts the guarded contact, partial consent, notes and confirmation stage before optional refund controls and long preview details", () => {
+    const next = preview();
+    next.finance.automatic = false;
+    const html = loadPreview(next);
+    const confirmationMarkers = [
+      "Finish this cancellation",
+      'id="cancellation-contact-7"',
+      'id="cancellation-partial-7"',
+      'id="cancellation-notes-7"',
+      "Continue to final confirmation</button>",
+    ];
+    const optionalAndDetailMarkers = [
+      'id="cancellation-refund-7"',
+      "Advanced: use different documented terms",
+      'id="cancellation-policy-7"',
+      'id="cancellation-evidence-7"',
+      "Exact reservation to cancel",
+      "Saved booking-time policy &amp; evidence",
+      "Refund &amp; payment review",
+      "Original notification recipients",
+    ];
+    for (const marker of [...confirmationMarkers, ...optionalAndDetailMarkers])
+      expect(html, `Missing UI marker: ${marker}`).toContain(marker);
+    const stagePositions = confirmationMarkers.map(marker =>
+      html.indexOf(marker)
+    );
+    expect(stagePositions).toEqual([...stagePositions].sort((a, b) => a - b));
+    for (const marker of optionalAndDetailMarkers)
+      expect(
+        html.indexOf(marker),
+        `${marker} must follow the confirmation stage`
+      ).toBeGreaterThan(
+        html.indexOf("Continue to final confirmation</button>")
+      );
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
+    expect(html).not.toContain('role="dialog"');
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+    expect(mocks.resume.mutate).not.toHaveBeenCalled();
+    expect(mocks.external.mutate).not.toHaveBeenCalled();
+    expect(mocks.email.mutate).not.toHaveBeenCalled();
+  });
+  it("explains that original-contact verification is needed and that continuing still does not cancel the reservation", () => {
+    const html = loadPreview();
+    expect(byId("cancellation-contact-7").props.checked).toBe(false);
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
+    expect(html).toContain(
+      "Check the original-contact verification box above to continue."
+    );
+    expect(html).toContain("original reservation contact");
+    expect(html).toContain("not just the submitted email or phone");
+    check("cancellation-contact-7");
+    const readyHtml = render();
+    expect(byText("Continue to final confirmation").props.disabled).toBe(false);
+    expect(readyHtml).toContain(
+      "The next window contains Confirm cancellation now. Nothing has been canceled yet."
+    );
+    expect(readyHtml).not.toContain('role="dialog"');
+    expect(readyHtml).not.toContain("Confirm cancellation now</button>");
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("explains required partial-completion consent without bypassing the final confirmation", () => {
+    const next = preview();
+    next.finance.automatic = false;
+    loadPreview(next);
+    check("cancellation-contact-7");
+    const html = render();
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
+    expect(html).toContain(
+      "Acknowledge the listed follow-up work above to continue."
+    );
+    expect(html).not.toContain(
+      "Check the original-contact verification box above to continue."
+    );
+    check("cancellation-partial-7");
+    const readyHtml = render();
+    expect(byText("Continue to final confirmation").props.disabled).toBe(false);
+    expect(readyHtml).toContain("Nothing has been canceled yet.");
+    expect(readyHtml).not.toContain('role="dialog"');
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
   });
   it("never autochooses among multiple active matches and automatically previews a manual selection", () => {
     mocks.candidates.data.bookings.push({
@@ -630,12 +723,25 @@ describe("cancellation approval safety and truthful status", () => {
   it("does not automatically retry a failed read-only preview but permits an explicit refresh", () => {
     selectBooking();
     mocks.preview.isError = true;
+    const html = render();
     render();
-    render();
+    expect(html).toContain("Not canceled yet");
+    expect(html).toContain("The reservation preview could not be loaded.");
+    expect(html).toContain("No cancellation was submitted.");
+    expect(html).toContain(
+      "Resolve the preview error shown below and try again."
+    );
+    expect(html).toContain("Preview failed");
+    expect(html).not.toContain('role="dialog"');
+    expect(byText("Continue to final confirmation")).toBeUndefined();
+    expect(byId("cancellation-contact-7")).toBeUndefined();
     expect(mocks.preview.mutate).toHaveBeenCalledOnce();
     byText("Preview policy & refund").props.onClick();
     expect(mocks.preview.mutate).toHaveBeenCalledTimes(2);
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
+    expect(mocks.resume.mutate).not.toHaveBeenCalled();
+    expect(mocks.external.mutate).not.toHaveBeenCalled();
+    expect(mocks.email.mutate).not.toHaveBeenCalled();
   });
   it("does not auto-select or preview when only inactive bookings match", () => {
     mocks.candidates.data.bookings[0].status = "cancelled";
@@ -653,22 +759,22 @@ describe("cancellation approval safety and truthful status", () => {
       { requestId: 7, bookingId: 101, useWebsitePolicy: true },
       expect.any(Object)
     );
-    expect(byText("Cancel reservation & notify").props.disabled).toBe(true);
-    expect(byText("Cancel reservation & notify").props.type).toBe("button");
-    expect(byText("Cancel reservation & notify").props.variant).toBe(
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
+    expect(byText("Continue to final confirmation").props.type).toBe("button");
+    expect(byText("Continue to final confirmation").props.variant).toBe(
       "destructive"
     );
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
     check("cancellation-contact-7");
     change("cancellation-notes-7", "  ");
     render();
-    expect(byText("Cancel reservation & notify").props.disabled).toBe(false);
+    expect(byText("Continue to final confirmation").props.disabled).toBe(false);
     // Even with contact verified, the final approval handler cannot run before
     // the owner opens the existing confirmation dialog.
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
-    byText("Cancel reservation & notify").props.onClick();
+    byText("Continue to final confirmation").props.onClick();
     const html = render();
     expect(html).toContain('role="dialog"');
     expect(html).toContain("Confirm actual cancellation");
@@ -679,13 +785,49 @@ describe("cancellation approval safety and truthful status", () => {
     expect(mocks.resume.mutate).not.toHaveBeenCalled();
     expect(mocks.external.mutate).not.toHaveBeenCalled();
     expect(mocks.email.mutate).not.toHaveBeenCalled();
+    const finalButton = byText("Confirm cancellation now");
+    expect(finalButton.props.variant).toBe("destructive");
+    expect(finalButton.props.disabled).toBe(false);
+    const dialog = elements().find(node =>
+      node.props.className?.split(" ").includes("max-h-[90dvh]")
+    );
+    expect(dialog).toBeDefined();
+    expect(dialog.props.className.split(" ")).toEqual(
+      expect.arrayContaining(["flex", "flex-col", "overflow-hidden"])
+    );
+    const dialogChildren = (
+      Array.isArray(dialog.props.children)
+        ? dialog.props.children
+        : [dialog.props.children]
+    ).filter(React.isValidElement) as React.ReactElement<any>[];
+    const scrollArea = dialogChildren.find(node =>
+      node.props.className?.split(" ").includes("overflow-y-auto")
+    );
+    expect(scrollArea).toBeDefined();
+    expect(scrollArea!.props.className.split(" ")).toContain("min-h-0");
+    expect(elements(scrollArea)).not.toContain(finalButton);
+    expect(dialogChildren[0].props.className.split(" ")).toContain("shrink-0");
+    const footer = elements().find(
+      node =>
+        node.props.className?.split(" ").includes("shrink-0") &&
+        elements(node).includes(finalButton)
+    );
+    expect(footer).toBeDefined();
+    expect(footer.props.className.split(" ")).toEqual(
+      expect.arrayContaining(["shrink-0", "border-t", "bg-background"])
+    );
+    expect(dialogChildren.indexOf(footer)).toBeGreaterThan(
+      dialogChildren.indexOf(scrollArea!)
+    );
+    expect(html).toContain('class="shrink-0 border-t');
     check("cancellation-contact-7", false);
     render();
-    byText("Approve cancellation & notify").props.onClick();
+    expect(byText("Confirm cancellation now").props.disabled).toBe(true);
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
     check("cancellation-contact-7");
     render();
-    const approveButton = byText("Approve cancellation & notify");
+    const approveButton = byText("Confirm cancellation now");
     approveButton.props.onClick();
     approveButton.props.onClick();
     expect(mocks.approve.mutate).toHaveBeenCalledTimes(1);
@@ -727,15 +869,15 @@ describe("cancellation approval safety and truthful status", () => {
     render();
     check("cancellation-contact-7");
     render();
-    expect(byText("Cancel reservation & notify").props.disabled).toBe(true);
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
     check("cancellation-partial-7");
     render();
-    byText("Cancel reservation & notify").props.onClick();
+    byText("Continue to final confirmation").props.onClick();
     const html = render();
     expect(html).toContain("Owner dollar override: $250.50");
     expect(html).toContain("$500.00");
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate.mock.calls.at(-1)![0]).toEqual({
       requestId: 7,
       bookingId: 101,
@@ -786,9 +928,9 @@ describe("cancellation approval safety and truthful status", () => {
     check("cancellation-contact-7");
     render();
     expect(byId("cancellation-partial-7")).toBeUndefined();
-    byText("Cancel reservation & notify").props.onClick();
+    byText("Continue to final confirmation").props.onClick();
     render();
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate.mock.calls.at(-1)![0]).toEqual(
       expect.objectContaining({
         useWebsitePolicy: true,
@@ -837,15 +979,15 @@ describe("cancellation approval safety and truthful status", () => {
     mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(manual);
     render();
     verifyAndNote();
-    expect(byText("Cancel reservation & notify").props.disabled).toBe(true);
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
     check("cancellation-partial-7");
     render();
-    byText("Cancel reservation & notify").props.onClick();
+    byText("Continue to final confirmation").props.onClick();
     const html = render();
     expect(html).toContain("$250.50");
     expect(html).toContain("Original signed agreement reviewed by owner.");
     expect(html).toContain("no automatic refund is authorized");
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate).toHaveBeenCalledWith(
       expect.objectContaining({
         manualFinance,
@@ -867,7 +1009,7 @@ describe("cancellation approval safety and truthful status", () => {
     );
     render();
     expect(byId("cancellation-contact-7")).toBeUndefined();
-    expect(byText("Cancel reservation & notify")).toBeUndefined();
+    expect(byText("Continue to final confirmation")).toBeUndefined();
     change("cancellation-booking-7", "202");
     render();
     expect(byId("cancellation-policy-7").props.value).toBe("");
@@ -897,9 +1039,9 @@ describe("cancellation approval safety and truthful status", () => {
     check("cancellation-contact-7");
     check("cancellation-partial-7");
     render();
-    byText("Cancel reservation & notify").props.onClick();
+    byText("Continue to final confirmation").props.onClick();
     render();
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     expect(mocks.approve.mutate.mock.calls.at(-1)![0]).toEqual(
       expect.objectContaining({
         token: updated.token,
@@ -915,20 +1057,20 @@ describe("cancellation approval safety and truthful status", () => {
     mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(mismatched);
     render();
     expect(byId("cancellation-contact-7")).toBeUndefined();
-    expect(byText("Cancel reservation & notify")).toBeUndefined();
+    expect(byText("Continue to final confirmation")).toBeUndefined();
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
   });
   it("locks new approvals after an interrupted outcome and only resumes the existing operation", () => {
     loadPreview();
     verifyAndNote();
-    byText("Cancel reservation & notify").props.onClick();
+    byText("Continue to final confirmation").props.onClick();
     render();
-    byText("Approve cancellation & notify").props.onClick();
+    byText("Confirm cancellation now").props.onClick();
     mocks.approve.mutate.mock.calls.at(-1)![1].onError();
     const html = render();
     expect(html).toContain("Do not approve again");
     expect(byId("cancellation-booking-7").props.disabled).toBe(true);
-    expect(byText("Cancel reservation & notify")).toBeUndefined();
+    expect(byText("Continue to final confirmation")).toBeUndefined();
     byText("Check / resume existing operation safely").props.onClick();
     expect(mocks.resume.mutate).toHaveBeenCalledWith(
       { requestId: 7 },
@@ -939,14 +1081,14 @@ describe("cancellation approval safety and truthful status", () => {
     expect(onSaved).not.toHaveBeenCalled();
     byText("Refresh request list").props.onClick();
     expect(onSaved).toHaveBeenCalledOnce();
-    expect(byText("Cancel reservation & notify")).toBeUndefined();
+    expect(byText("Continue to final confirmation")).toBeUndefined();
   });
   it("shows existing operations without offering reapproval and resumes safely even with uncertain emails", () => {
     const next = preview();
     next.existing = result();
     const html = loadPreview(next);
     expect(html).toContain("Cancellation requires follow-up");
-    expect(byText("Cancel reservation & notify")).toBeUndefined();
+    expect(byText("Continue to final confirmation")).toBeUndefined();
     byText("Check / resume existing operation safely").props.onClick();
     expect(mocks.resume.mutate).toHaveBeenCalledWith(
       { requestId: 7 },
@@ -958,7 +1100,7 @@ describe("cancellation approval safety and truthful status", () => {
     next.expiresAt = Date.now() - 1;
     loadPreview(next);
     verifyAndNote();
-    expect(byText("Cancel reservation & notify").props.disabled).toBe(true);
+    expect(byText("Continue to final confirmation").props.disabled).toBe(true);
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
   });
   it("records only an already completed external refund with reference, evidence and explicit confirmation", () => {

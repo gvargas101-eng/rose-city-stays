@@ -949,6 +949,156 @@ export function CancellationAction({
         </Button>
       ) : (
         <div id={`cancellation-review-${requestId}`} className="space-y-4">
+          {!operation && !attemptUncertain && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 space-y-2"
+            >
+              <p className="font-semibold">Not canceled yet</p>
+              <p>
+                Opening this request only prepares the review. Verify the
+                original guest contact, continue to final confirmation, then
+                select Confirm cancellation now to submit the actual
+                cancellation.
+              </p>
+              {!preview && (
+                <p>
+                  {previewMutation.isError
+                    ? "The reservation preview could not be loaded. No cancellation was submitted. Resolve the preview error shown below and try again."
+                    : previewMutation.isPending
+                      ? "Preparing the reservation and refund preview…"
+                      : "Select the exact reservation below to load its cancellation preview."}
+                </p>
+              )}
+            </div>
+          )}
+          {preview && !operation && !attemptUncertain && (
+            <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-4">
+              <h4 className="font-semibold">Finish this cancellation</h4>
+              <p className="text-sm">
+                Booking #{preview.booking.id} · {preview.booking.propertyId} ·{" "}
+                {preview.booking.guestName}
+                <br />
+                {stayDate(preview.booking.checkIn)} –{" "}
+                {stayDate(preview.booking.checkOut)}
+              </p>
+              <p className="text-sm break-words">
+                Original guest email: {preview.booking.guestEmail}
+              </p>
+              <p className="text-sm font-medium">
+                {cancellationRefundOutcome(preview)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {preview.policy.source === "owner_website"
+                  ? "Current website 14/7 policy — owner-applied for this cancellation, not proof of the original agreement."
+                  : preview.policy.source === "manual"
+                    ? "Different documented terms — owner-reviewed."
+                    : "Saved booking-time policy; acceptance is not inferred."}{" "}
+                Request received {preview.policy.daysBeforeArrival} days before
+                arrival. Full policy and evidence are below.
+              </p>
+              {(preview.collections.requiresFollowUp ||
+                preview.deposit.requiresFollowUp) && (
+                <div className="text-sm text-amber-900 space-y-1">
+                  {preview.collections.requiresFollowUp && (
+                    <p>
+                      Follow-up required: resolve outstanding or unverified
+                      collection schedules in the original payment system.
+                    </p>
+                  )}
+                  {preview.deposit.requiresFollowUp && (
+                    <p>
+                      Deposit follow-up required: {preview.deposit.status}. It
+                      is not automatically settled by canceling the stay.
+                    </p>
+                  )}
+                </div>
+              )}
+              {preview.blockers.length > 0 && (
+                <p role="alert" className="text-sm text-red-700">
+                  Approval is blocked: {preview.blockers.join(" ")}
+                </p>
+              )}
+              {!preview.email.configured && (
+                <p role="alert" className="text-sm text-amber-800">
+                  Verify the Google email connection, then refresh the policy
+                  &amp; refund preview before confirming.
+                </p>
+              )}
+              {expired && (
+                <p role="alert" className="text-sm text-amber-800">
+                  This preview has expired. Refresh it and review the current
+                  evidence before approval.
+                </p>
+              )}
+              <label className="flex gap-3 text-sm leading-relaxed">
+                <input
+                  id={`cancellation-contact-${requestId}`}
+                  type="checkbox"
+                  className="mt-1 accent-primary shrink-0"
+                  checked={contactVerified}
+                  disabled={busy}
+                  onChange={event => setContactVerified(event.target.checked)}
+                />
+                <span>
+                  I verified this request with the guest using the original
+                  reservation contact, not just the submitted email or phone,
+                  and matched this exact booking.
+                </span>
+              </label>
+              {requiresPartialCompletion(preview) && (
+                <label className="flex gap-3 text-sm leading-relaxed text-amber-900">
+                  <input
+                    id={`cancellation-partial-${requestId}`}
+                    type="checkbox"
+                    className="mt-1 accent-primary shrink-0"
+                    checked={partialApproved}
+                    disabled={busy}
+                    onChange={event => setPartialApproved(event.target.checked)}
+                  />
+                  <span>
+                    I explicitly approve partial completion: cancel the
+                    reservation and send accurate guest + owner notifications
+                    while the listed finance, collection, or deposit work
+                    remains open. This must not be reported as fully completed.
+                  </span>
+                </label>
+              )}
+              <div>
+                <Label htmlFor={`cancellation-notes-${requestId}`}>
+                  Approval & follow-up notes (optional)
+                </Label>
+                <Textarea
+                  id={`cancellation-notes-${requestId}`}
+                  rows={3}
+                  maxLength={4000}
+                  className="mt-2"
+                  value={notes}
+                  disabled={busy}
+                  onChange={event => setNotes(event.target.value)}
+                  placeholder="Optional context or follow-up responsibility. Routine approval details are recorded automatically. No card data or door codes."
+                />
+              </div>
+              <Button
+                type="button"
+                variant="destructive"
+                className="w-full sm:w-auto whitespace-normal"
+                disabled={!ready}
+                onClick={() => setConfirmOpen(true)}
+              >
+                Continue to final confirmation
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                {!contactVerified
+                  ? "Check the original-contact verification box above to continue."
+                  : requiresPartialCompletion(preview) && !partialApproved
+                    ? "Acknowledge the listed follow-up work above to continue."
+                    : ready
+                      ? "The next window contains Confirm cancellation now. Nothing has been canceled yet."
+                      : "Resolve the listed blockers or refresh the preview before continuing."}
+              </p>
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor={`cancellation-booking-${requestId}`}>
               Match the original reservation
@@ -1208,73 +1358,6 @@ export function CancellationAction({
                   : "Check / resume existing operation safely"}
               </Button>
             )}
-          {preview && !operation && !attemptUncertain && (
-            <div className="space-y-4">
-              {expired && (
-                <p role="alert" className="text-sm text-amber-800">
-                  This preview has expired. Refresh it and review the current
-                  evidence before approval.
-                </p>
-              )}
-              <label className="flex gap-3 text-sm leading-relaxed">
-                <input
-                  id={`cancellation-contact-${requestId}`}
-                  type="checkbox"
-                  className="mt-1 accent-primary shrink-0"
-                  checked={contactVerified}
-                  disabled={busy}
-                  onChange={event => setContactVerified(event.target.checked)}
-                />
-                <span>
-                  I verified this request with the guest using the original
-                  reservation contact, not just the submitted email or phone,
-                  and matched this exact booking.
-                </span>
-              </label>
-              {requiresPartialCompletion(preview) && (
-                <label className="flex gap-3 text-sm leading-relaxed text-amber-900">
-                  <input
-                    id={`cancellation-partial-${requestId}`}
-                    type="checkbox"
-                    className="mt-1 accent-primary shrink-0"
-                    checked={partialApproved}
-                    disabled={busy}
-                    onChange={event => setPartialApproved(event.target.checked)}
-                  />
-                  <span>
-                    I explicitly approve partial completion: cancel the
-                    reservation and send accurate guest + owner notifications
-                    while the listed finance, collection, or deposit work
-                    remains open. This must not be reported as fully completed.
-                  </span>
-                </label>
-              )}
-              <div>
-                <Label htmlFor={`cancellation-notes-${requestId}`}>
-                  Approval & follow-up notes (optional)
-                </Label>
-                <Textarea
-                  id={`cancellation-notes-${requestId}`}
-                  rows={3}
-                  maxLength={4000}
-                  className="mt-2"
-                  value={notes}
-                  disabled={busy}
-                  onChange={event => setNotes(event.target.value)}
-                  placeholder="Optional context or follow-up responsibility. Routine approval details are recorded automatically. No card data or door codes."
-                />
-              </div>
-              <Button
-                type="button"
-                variant="destructive"
-                className="w-full sm:w-auto whitespace-normal"
-                disabled={!ready}
-                onClick={() => setConfirmOpen(true)}
-              >
-                Cancel reservation & notify
-              </Button>
-            </div>
-          )}
         </div>
       )}
       <Dialog
@@ -1284,10 +1367,10 @@ export function CancellationAction({
         }}
       >
         <DialogContent
-          className="max-h-[90dvh] overflow-y-auto"
+          className="flex max-h-[90dvh] flex-col overflow-hidden"
           showCloseButton={!busy}
         >
-          <DialogHeader>
+          <DialogHeader className="shrink-0">
             <DialogTitle>Confirm actual cancellation</DialogTitle>
             <DialogDescription>
               This authorizes real reservation and eligible payment actions,
@@ -1295,7 +1378,7 @@ export function CancellationAction({
             </DialogDescription>
           </DialogHeader>
           {preview && (
-            <div className="text-sm space-y-3 break-words">
+            <div className="min-h-0 overflow-y-auto text-sm space-y-3 break-words">
               <p className="font-semibold">
                 Website booking #{preview.booking.id} ·{" "}
                 {preview.booking.propertyId}
@@ -1386,7 +1469,7 @@ export function CancellationAction({
               </p>
             </div>
           )}
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t border-border bg-background py-3">
             <Button
               variant="outline"
               disabled={busy}
@@ -1402,7 +1485,7 @@ export function CancellationAction({
             >
               {approve.isPending
                 ? "Processing cancellation…"
-                : "Approve cancellation & notify"}
+                : "Confirm cancellation now"}
             </Button>
           </DialogFooter>
         </DialogContent>
