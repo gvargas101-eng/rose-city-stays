@@ -36,7 +36,8 @@ vi.mock("stripe", () => ({
     return mocks.stripe;
   }),
 }));
-vi.mock("./cancellation-finance", () => ({
+vi.mock("./cancellation-finance", async importOriginal => ({
+  ...(await importOriginal<typeof import("./cancellation-finance")>()),
   verifyCancellationRefund: mocks.verifyRefund,
 }));
 vi.mock("./cancellation-provider", async importOriginal => ({
@@ -532,17 +533,166 @@ describe("cancellation preview and explicit approval", () => {
     expect(mem.tables.cancellation_completions).toHaveLength(0);
     expectNoSideEffects();
   });
-  it("blocks an original receipt mismatch instead of initiating partial effects", async () => {
+  it("retains a calculated refund after receipt verification fails, but requires explicit follow-up consent before any effects", async () => {
     mocks.verifyRefund.mockRejectedValue(
       new Error(
         "The original paid Stripe receipt does not reconcile with this booking."
       )
     );
     const quote = await previewCancellation({ requestId: 9, bookingId: 42 });
-    expect(quote.finance.explanation).toMatch(/original paid Stripe receipt/);
+    expect(quote.finance).toMatchObject({
+      automatic: false,
+      refundCents: 80000,
+      nightlyCents: 80000,
+      calculationSource: "booking",
+    });
+    expect(quote.finance.explanation).toMatch(
+      /could not be independently verified/
+    );
     await expect(
       approveCancellation(approval(quote), "owner-test")
     ).rejects.toThrow();
+    expectNoSideEffects();
+  });
+  it("prefills the owner-authorized website policy for a legacy booking without creating historical acceptance", async () => {
+    mem.tables.booking_cancellation_policies.length = 0;
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      useWebsitePolicy: true,
+    });
+    expect(quote.policy).toMatchObject({
+      source: "owner_website",
+      text: FUTURE_DIRECT_CANCELLATION_POLICY_TEXT,
+      refundPercent: 100,
+    });
+    expect(quote.policy.evidence).toContain(
+      "not evidence of historical guest acceptance"
+    );
+    expect(quote.finance.refundCents).toBe(80000);
+    expect(quote.blockers).toEqual([]);
+    expect(mem.tables.booking_cancellation_policies).toHaveLength(0);
+    expectNoSideEffects();
+    await approveCancellation(
+      approval(quote, { useWebsitePolicy: true, notes: "" }),
+      "owner-test"
+    );
+    expect(mem.tables.booking_cancellation_policies).toHaveLength(0);
+    expect(mem.tables.cancellation_completions[0].notes).toContain(
+      "Policy basis: owner_website"
+    );
+    expect(mocks.sendEmail.mock.calls[0][0].text).toContain(
+      "Owner-approved website policy applied to this cancellation"
+    );
+    expect(mocks.sendEmail.mock.calls[0][0].text).not.toContain(
+      "Booked policy used for this cancellation review:"
+    );
+  });
+  it("autofills a saved owner-assigned policy without fabricating guest acceptance", async () => {
+    mem.tables.booking_cancellation_policies[0].acceptedAt = null;
+    mem.tables.booking_cancellation_policies[0].recordedAt = NOW - 60000;
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      useWebsitePolicy: true,
+    });
+    expect(quote.policy).toMatchObject({
+      source: "booking_snapshot",
+      refundPercent: 100,
+    });
+    expect(quote.policy.evidence).toContain("guest acceptance is not recorded");
+    expect(quote.finance.automatic).toBe(true);
+    expect(mem.tables.booking_cancellation_policies[0].acceptedAt).toBeNull();
+    expectNoSideEffects();
+  });
+  it("accepts a dollar-only owner override with the resolved policy and never automatically sends that refund", async () => {
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      refundOverrideCents: 25000,
+    });
+    expect(quote.policy.text).toBe(FUTURE_DIRECT_CANCELLATION_POLICY_TEXT);
+    expect(quote.policy.refundPercent).toBeNull();
+    expect(quote.finance).toMatchObject({
+      automatic: false,
+      refundCents: 25000,
+      suggestedRefundCents: 80000,
+      calculationSource: "manual",
+    });
+    expect(quote.blockers).toEqual([]);
+    const completed = await approveCancellation(
+      approval(quote, {
+        refundOverrideCents: 25000,
+        partialCompletionApproved: true,
+        notes: "",
+      }),
+      "owner-test"
+    );
+    expect(completed.refund).toBe("follow_up");
+    expect(mocks.stripe.refunds.create).not.toHaveBeenCalled();
+    expect(mocks.sendEmail.mock.calls[0][0].text).toContain(
+      "No successful refund is confirmed"
+    );
+  });
+  it("does not replace different preserved terms with the website fallback", async () => {
+    mem.tables.booking_cancellation_policies[0].policyId = "historical-custom";
+    mem.tables.booking_cancellation_policies[0].policyText =
+      "Original custom historical cancellation agreement.";
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      useWebsitePolicy: true,
+      refundOverrideCents: 20000,
+    });
+    expect(quote.policy).toMatchObject({
+      source: "booking_snapshot",
+      text: "Original custom historical cancellation agreement.",
+      refundPercent: null,
+    });
+    expect(quote.finance).toMatchObject({
+      automatic: false,
+      refundCents: 20000,
+    });
+    expect(mocks.verifyRefund).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+  it("discovers a saved manual-link policy without attaching or altering it", async () => {
+    mem.tables.manual_booking_links.push({
+      id: 5,
+      bookingId: 42,
+      status: "paid",
+    });
+    mem.tables.booking_cancellation_policies[0].bookingId = null;
+    mem.tables.booking_cancellation_policies[0].manualLinkId = 5;
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      useWebsitePolicy: true,
+      refundOverrideCents: 20000,
+    });
+    expect(quote.policy.source).toBe("booking_snapshot");
+    expect(quote.policy.text).toBe(FUTURE_DIRECT_CANCELLATION_POLICY_TEXT);
+    expect(mem.tables.booking_cancellation_policies[0].bookingId).toBeNull();
+    expectNoSideEffects();
+  });
+  it("binds the fallback choice and dollar override to the signed approval preview", async () => {
+    mem.tables.booking_cancellation_policies.length = 0;
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      useWebsitePolicy: true,
+      refundOverrideCents: 25000,
+    });
+    await expect(
+      approveCancellation(
+        approval(quote, {
+          useWebsitePolicy: true,
+          refundOverrideCents: 26000,
+          partialCompletionApproved: true,
+        }),
+        "owner-test"
+      )
+    ).rejects.toThrow(/changed|refresh/i);
     expectNoSideEffects();
   });
   it.each(["guestEmail", "arrivalDate", "listingMapId", "id"])(
@@ -623,6 +773,27 @@ describe("cancellation preview and explicit approval", () => {
 });
 
 describe("durable cancellation resume and truthful step states", () => {
+  it("does not claim guest agreement when a saved assigned policy has no recorded acceptance", async () => {
+    mem.tables.booking_cancellation_policies[0].acceptedAt = null;
+    mem.tables.booking_cancellation_policies[0].recordedAt = NOW - 60000;
+    mem.request.requestedAt = ARRIVAL - 2 * 86400000;
+    const quote = await previewCancellation({
+      requestId: 9,
+      bookingId: 42,
+      useWebsitePolicy: true,
+    });
+    await approveCancellation(
+      approval(quote, { useWebsitePolicy: true, notes: "" }),
+      "owner-test"
+    );
+    for (const [message] of mocks.sendEmail.mock.calls) {
+      expect(message.text).toContain("no rental refund is due");
+      expect(message.text).not.toContain(
+        "policy agreed to when your reservation was booked"
+      );
+    }
+    expect(mem.tables.booking_cancellation_policies[0].acceptedAt).toBeNull();
+  });
   it("fills email fields from the approved snapshot, not later edits or the send date", async () => {
     await seedOperation();
     mem.tables.properties[0].name = "Renamed After Approval";

@@ -206,6 +206,26 @@ describe("dynamic cancellation dates and booked-policy tiers (synthetic only)", 
 });
 
 describe("refund and reservation truthfulness", () => {
+  it("labels the owner's current-policy decision without inventing booked acceptance", () => {
+    const messages = formatCancellationEmails(
+      input({
+        policySource: "owner_website",
+        requestedAt: Date.parse("2027-01-09T18:00:00Z"),
+        refundPercent: 0,
+        refundCents: 0,
+        refundStatus: "not_required",
+      })
+    );
+    for (const message of Object.values(messages)) {
+      expect(message.text).toContain(
+        "Owner-approved website policy applied to this cancellation"
+      );
+      expect(message.text).toContain("website policy approved by your host");
+      expect(message.text).not.toContain(
+        "Under the applicable policy agreed to when your reservation was booked"
+      );
+    }
+  });
   it.each(["pending", "sending", "accepted"])(
     "never calls a %s refund sent",
     refundStatus => {

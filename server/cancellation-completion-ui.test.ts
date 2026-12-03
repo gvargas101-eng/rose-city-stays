@@ -11,9 +11,13 @@ const mocks = vi.hoisted(() => ({
   refs: new Map<number, any>(),
   index: 0,
   refIndex: 0,
+  effectIndex: 0,
+  effects: new Map<number, { deps: any[]; cleanup?: () => void }>(),
+  pendingEffects: [] as (() => void)[],
+  dirty: false,
   tree: null as any,
   candidates: {
-    data: { bookings: [] as any[] },
+    data: { bookings: [] as any[], suggestedBookingId: null as number | null },
     isLoading: false,
     isError: false,
     isFetching: false,
@@ -62,19 +66,36 @@ vi.mock("react", async original => {
       const [value] = actual.useState(
         mocks.state.has(index) ? mocks.state.get(index) : initial
       );
+      if (!mocks.state.has(index)) mocks.state.set(index, value);
       return [
         value,
-        (next: any) =>
-          mocks.state.set(
-            index,
-            typeof next === "function" ? next(value) : next
-          ),
+        (next: any) => {
+          const current = mocks.state.get(index);
+          const updated = typeof next === "function" ? next(current) : next;
+          if (!Object.is(current, updated)) mocks.dirty = true;
+          mocks.state.set(index, updated);
+        },
       ];
     },
     useRef: (initial: any) => {
       const index = mocks.refIndex++;
       if (!mocks.refs.has(index)) mocks.refs.set(index, { current: initial });
       return mocks.refs.get(index);
+    },
+    useEffect: (effect: () => void | (() => void), deps: any[]) => {
+      const index = mocks.effectIndex++;
+      const previous = mocks.effects.get(index);
+      if (
+        previous &&
+        deps.length === previous.deps.length &&
+        deps.every((value, index) => Object.is(value, previous.deps[index]))
+      )
+        return;
+      mocks.pendingEffects.push(() => {
+        previous?.cleanup?.();
+        const cleanup = effect();
+        mocks.effects.set(index, { deps, cleanup: cleanup || undefined });
+      });
     },
   };
 });
@@ -138,6 +159,7 @@ const preview = (): CancellationPreview => ({
     hostawayReservationId: "HA-400",
   },
   policy: {
+    source: "booking_snapshot",
     text: "The original booked policy applies to nightly rent.",
     evidence: "Original booking snapshot 2026-10-01",
     daysBeforeArrival: 14,
@@ -148,6 +170,8 @@ const preview = (): CancellationPreview => ({
     refundCents: 50000,
     paidCents: 70000,
     nightlyCents: 50000,
+    suggestedRefundCents: 50000,
+    calculationSource: "verified_receipt",
     explanation: "Nightly rent only; fees are not included in this basis.",
   },
   collections: {
@@ -184,13 +208,23 @@ const onSaved = vi.fn();
 function render(
   component: () => any = () => CancellationAction({ requestId: 7, onSaved })
 ) {
-  mocks.index = 0;
-  mocks.refIndex = 0;
   function Wrapper() {
     mocks.tree = component();
     return mocks.tree;
   }
-  return renderToStaticMarkup(React.createElement(Wrapper));
+  // SSR normally skips effects. Run just these mocked effects, flushing state
+  // updates until stable, so automatic read-only preview behavior is exercised.
+  for (let pass = 0; pass < 10; pass++) {
+    mocks.index = 0;
+    mocks.refIndex = 0;
+    mocks.effectIndex = 0;
+    mocks.dirty = false;
+    const html = renderToStaticMarkup(React.createElement(Wrapper));
+    const pending = mocks.pendingEffects.splice(0);
+    pending.forEach(effect => effect());
+    if (!mocks.dirty) return html;
+  }
+  throw new Error("Cancellation UI effects did not settle");
 }
 function elements(...args: any[]): any[] {
   const node = args.length ? args[0] : mocks.tree;
@@ -209,12 +243,13 @@ function selectBooking() {
   render();
   byText("Find exact booking & preview cancellation").props.onClick();
   render();
-  change("cancellation-booking-7", "101");
-  render();
+  if (byId("cancellation-booking-7").props.value !== 101) {
+    change("cancellation-booking-7", "101");
+    render();
+  }
 }
 function loadPreview(next = preview()) {
   selectBooking();
-  byText("Preview policy & refund").props.onClick();
   mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(next);
   return render();
 }
@@ -225,11 +260,15 @@ function verifyAndNote() {
 }
 beforeEach(() => {
   vi.stubGlobal("React", React);
+  mocks.effects.forEach(effect => effect.cleanup?.());
+  mocks.effects.clear();
+  mocks.pendingEffects = [];
   mocks.state.clear();
   mocks.refs.clear();
   mocks.index = 0;
   mocks.refIndex = 0;
   mocks.candidates.data = {
+    suggestedBookingId: null,
     bookings: [
       {
         id: 101,
@@ -244,6 +283,7 @@ beforeEach(() => {
   };
   mocks.candidates.isLoading = false;
   mocks.candidates.isError = false;
+  mocks.candidates.isFetching = false;
   for (const mutation of [
     mocks.preview,
     mocks.approve,
@@ -258,7 +298,7 @@ beforeEach(() => {
 });
 
 describe("cancellation approval safety and truthful status", () => {
-  it("requires complete matching, current preview, verified contact, notes, configured original recipients and no blockers", () => {
+  it("requires matching, current preview, verified contact and configured original recipients, but not notes", () => {
     const valid = preview();
     const ready = (
       next = valid,
@@ -280,7 +320,8 @@ describe("cancellation approval safety and truthful status", () => {
     expect(ready(valid, 202)).toBe(false);
     expect(ready(valid, 101, 9)).toBe(false);
     expect(ready(valid, 101, 7, false)).toBe(false);
-    expect(ready(valid, 101, 7, true, false, "  ")).toBe(false);
+    expect(ready(valid, 101, 7, true, false, "  ")).toBe(true);
+    expect(canApproveCancellation(valid, 101, 7, true, false)).toBe(true);
     expect(ready({ ...valid, blockers: ["Missing policy evidence"] })).toBe(
       false
     );
@@ -387,6 +428,47 @@ describe("cancellation approval safety and truthful status", () => {
     expect(blocked).toContain("Approval blocked");
     expect(blocked).toContain("does not override blockers");
   });
+  it("labels missing booking-time evidence as owner-applied current website policy, not historical acceptance", () => {
+    const fallback = preview();
+    fallback.requestedAt = Date.UTC(2026, 11, 6);
+    fallback.policy = {
+      ...fallback.policy,
+      source: "owner_website",
+      text: "Current website 14/7 nightly refund policy.",
+      evidence: "Owner elects current website terms at approval.",
+    };
+    fallback.finance.calculationSource = "booking";
+    const html = render(() =>
+      CancellationPreviewDetails({ preview: fallback })
+    );
+    for (const text of [
+      "Booking-time policy evidence is missing",
+      "owner-applied at approval",
+      "not evidence of the guest’s original agreement",
+      "does not change",
+      "stored booking-time policy snapshot",
+      "14/7",
+      "Original request received",
+      "not today",
+      "Calculated policy refund",
+      "payment receipts are not independently verified",
+    ])
+      expect(html).toContain(text);
+    expect(html).not.toContain("Original booked policy &amp; evidence");
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("does not infer historical guest acceptance from a saved or assigned booking snapshot", () => {
+    const assigned = preview();
+    assigned.policy.evidence =
+      "Assigned booking-time snapshot; no recorded guest acceptance.";
+    const html = render(() =>
+      CancellationPreviewDetails({ preview: assigned })
+    );
+    expect(html).toContain("Saved booking-time policy");
+    expect(html).toContain("no recorded guest acceptance");
+    expect(html).toContain("does not establish guest acceptance");
+    expect(html).not.toContain("Original booked policy &amp; evidence");
+  });
   it("only calls the workflow completed for completed state and separates all six step outcomes", () => {
     const html = render(() =>
       CancellationCompletionSteps({ result: result() })
@@ -415,7 +497,7 @@ describe("cancellation approval safety and truthful status", () => {
       )
     ).toContain("Cancellation workflow completed");
   });
-  it("does not load candidate records until expanded or auto-select a match", () => {
+  it("loads candidates only when expanded, then auto-selects a single active match and previews without approval", () => {
     const html = render();
     expect(html).toContain("Find exact booking");
     expect(mocks.query).toHaveBeenLastCalledWith(
@@ -428,15 +510,91 @@ describe("cancellation approval safety and truthful status", () => {
       { requestId: 7 },
       { enabled: true, retry: false }
     );
-    expect(byId("cancellation-booking-7").props.value).toBe("");
-    expect(byText("Preview policy & refund").props.disabled).toBe(true);
+    expect(byId("cancellation-booking-7").props.value).toBe(101);
+    expect(mocks.preview.mutate).toHaveBeenCalledOnce();
+    expect(mocks.preview.mutate).toHaveBeenCalledWith(
+      { requestId: 7, bookingId: 101, useWebsitePolicy: true },
+      expect.any(Object)
+    );
+    render();
+    expect(mocks.preview.mutate).toHaveBeenCalledOnce();
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+    expect(mocks.resume.mutate).not.toHaveBeenCalled();
+    expect(mocks.external.mutate).not.toHaveBeenCalled();
+    expect(mocks.email.mutate).not.toHaveBeenCalled();
     expect(expanded).toContain("Dec 20, 2026");
     expect(expanded).toContain("original@example.com");
   });
-  it("requires a final modal and submits exact original identifiers only after contact and notes", () => {
+  it("never autochooses among multiple active matches and automatically previews a manual selection", () => {
+    mocks.candidates.data.bookings.push({
+      ...mocks.candidates.data.bookings[0],
+      id: 202,
+    });
+    render();
+    byText("Find exact booking & preview cancellation").props.onClick();
+    render();
+    expect(byId("cancellation-booking-7").props.value).toBe("");
+    expect(mocks.preview.mutate).not.toHaveBeenCalled();
+    expect(byText("Preview policy & refund").props.disabled).toBe(true);
+    change("cancellation-booking-7", "202");
+    render();
+    expect(mocks.preview.mutate).toHaveBeenCalledWith(
+      { requestId: 7, bookingId: 202, useWebsitePolicy: true },
+      expect.any(Object)
+    );
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("uses a server-suggested active reference match among multiple bookings", () => {
+    mocks.candidates.data.bookings.push({
+      ...mocks.candidates.data.bookings[0],
+      id: 202,
+    });
+    mocks.candidates.data.suggestedBookingId = 202;
+    render();
+    byText("Find exact booking & preview cancellation").props.onClick();
+    render();
+    expect(byId("cancellation-booking-7").props.value).toBe(202);
+    expect(mocks.preview.mutate).toHaveBeenCalledWith(
+      { requestId: 7, bookingId: 202, useWebsitePolicy: true },
+      expect.any(Object)
+    );
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("ignores inactive candidates for single active auto-selection and does not select a cancelled booking", () => {
+    mocks.candidates.data.bookings.push({
+      ...mocks.candidates.data.bookings[0],
+      id: 202,
+      status: "cancelled",
+    });
+    mocks.candidates.data.suggestedBookingId = 202;
+    selectBooking();
+    expect(byId("cancellation-booking-7").props.value).toBe(101);
+    expect(mocks.preview.mutate).toHaveBeenCalledOnce();
+  });
+  it("does not automatically retry a failed read-only preview but permits an explicit refresh", () => {
+    selectBooking();
+    mocks.preview.isError = true;
+    render();
+    render();
+    expect(mocks.preview.mutate).toHaveBeenCalledOnce();
+    byText("Preview policy & refund").props.onClick();
+    expect(mocks.preview.mutate).toHaveBeenCalledTimes(2);
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("does not auto-select or preview when only inactive bookings match", () => {
+    mocks.candidates.data.bookings[0].status = "cancelled";
+    mocks.candidates.data.suggestedBookingId = 101;
+    render();
+    byText("Find exact booking & preview cancellation").props.onClick();
+    render();
+    expect(byId("cancellation-booking-7").props.value).toBe("");
+    expect(mocks.preview.mutate).not.toHaveBeenCalled();
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("requires a final modal and verified contact but submits trimmed blank notes without blocking approval", () => {
     loadPreview();
     expect(mocks.preview.mutate).toHaveBeenCalledWith(
-      { requestId: 7, bookingId: 101 },
+      { requestId: 7, bookingId: 101, useWebsitePolicy: true },
       expect.any(Object)
     );
     expect(
@@ -444,7 +602,9 @@ describe("cancellation approval safety and truthful status", () => {
     ).toBe(true);
     byText("Approve cancellation & notify").props.onClick();
     expect(mocks.approve.mutate).not.toHaveBeenCalled();
-    verifyAndNote();
+    check("cancellation-contact-7");
+    change("cancellation-notes-7", "  ");
+    render();
     expect(
       byText("Review final cancellation confirmation").props.disabled
     ).toBe(false);
@@ -465,9 +625,111 @@ describe("cancellation approval safety and truthful status", () => {
         token: "a".repeat(64),
         contactVerified: true,
         partialCompletionApproved: false,
-        notes: "Verified with the original booking contact.",
+        notes: "",
+        useWebsitePolicy: true,
       }),
       expect.any(Object)
+    );
+  });
+  it("previews and approves a dollar-only override without custom policy, evidence or notes", () => {
+    loadPreview();
+    change("cancellation-refund-7", "250.50");
+    render();
+    expect(byId("cancellation-policy-7").props.value).toBe("");
+    expect(byId("cancellation-evidence-7").props.value).toBe("");
+    expect(byText("Preview policy & refund").props.disabled).toBe(false);
+    byText("Preview policy & refund").props.onClick();
+    const input = mocks.preview.mutate.mock.calls.at(-1)![0];
+    expect(input).toEqual({
+      requestId: 7,
+      bookingId: 101,
+      useWebsitePolicy: true,
+      refundOverrideCents: 25050,
+    });
+    const overridden = preview();
+    overridden.finance = {
+      ...overridden.finance,
+      automatic: false,
+      refundCents: 25050,
+    };
+    mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(overridden);
+    render();
+    check("cancellation-contact-7");
+    render();
+    expect(
+      byText("Review final cancellation confirmation").props.disabled
+    ).toBe(true);
+    check("cancellation-partial-7");
+    render();
+    byText("Review final cancellation confirmation").props.onClick();
+    const html = render();
+    expect(html).toContain("Owner dollar override: $250.50");
+    expect(html).toContain("$500.00");
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+    byText("Approve cancellation & notify").props.onClick();
+    expect(mocks.approve.mutate.mock.calls.at(-1)![0]).toEqual({
+      requestId: 7,
+      bookingId: 101,
+      token: overridden.token,
+      expiresAt: overridden.expiresAt,
+      contactVerified: true,
+      partialCompletionApproved: true,
+      notes: "",
+      useWebsitePolicy: true,
+      refundOverrideCents: 25050,
+    });
+  });
+  it("Use calculated amount clears the override and advanced terms, then loads a fresh default-policy quote", () => {
+    loadPreview();
+    change("cancellation-refund-7", "250.50");
+    change("cancellation-policy-7", "Different historical documented policy.");
+    change("cancellation-evidence-7", "Original signed terms checked.");
+    render();
+    byText("Use calculated amount").props.onClick();
+    render();
+    expect(byId("cancellation-refund-7").props.value).toBe("");
+    expect(byId("cancellation-policy-7").props.value).toBe("");
+    expect(byId("cancellation-evidence-7").props.value).toBe("");
+    expect(mocks.preview.mutate.mock.calls.at(-1)![0]).toEqual({
+      requestId: 7,
+      bookingId: 101,
+      useWebsitePolicy: true,
+    });
+    expect(byId("cancellation-contact-7")).toBeUndefined();
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
+  });
+  it("preserves an explicit zero-dollar override without requiring advanced fields", () => {
+    loadPreview();
+    change("cancellation-refund-7", "0");
+    render();
+    byText("Preview policy & refund").props.onClick();
+    expect(mocks.preview.mutate.mock.calls.at(-1)![0]).toEqual({
+      requestId: 7,
+      bookingId: 101,
+      useWebsitePolicy: true,
+      refundOverrideCents: 0,
+    });
+    const zero = preview();
+    zero.finance.automatic = false;
+    zero.finance.refundCents = 0;
+    mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(zero);
+    render();
+    check("cancellation-contact-7");
+    render();
+    expect(byId("cancellation-partial-7")).toBeUndefined();
+    byText("Review final cancellation confirmation").props.onClick();
+    render();
+    byText("Approve cancellation & notify").props.onClick();
+    expect(mocks.approve.mutate.mock.calls.at(-1)![0]).toEqual(
+      expect.objectContaining({
+        useWebsitePolicy: true,
+        refundOverrideCents: 0,
+        notes: "",
+        partialCompletionApproved: false,
+      })
+    );
+    expect(mocks.approve.mutate.mock.calls.at(-1)![0]).not.toHaveProperty(
+      "manualFinance"
     );
   });
   it("uses all manual review fields consistently in preview and approval and requires partial consent for positive manual refunds", () => {
@@ -491,7 +753,7 @@ describe("cancellation approval safety and truthful status", () => {
       evidence: "Original signed agreement reviewed by owner.",
     };
     expect(mocks.preview.mutate).toHaveBeenCalledWith(
-      { requestId: 7, bookingId: 101, manualFinance },
+      { requestId: 7, bookingId: 101, useWebsitePolicy: true, manualFinance },
       expect.any(Object)
     );
     const manual = preview();
@@ -502,6 +764,7 @@ describe("cancellation approval safety and truthful status", () => {
     };
     manual.policy.text = manualFinance.policyText;
     manual.policy.evidence = manualFinance.evidence;
+    manual.policy.source = "manual";
     mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(manual);
     render();
     verifyAndNote();
@@ -520,8 +783,12 @@ describe("cancellation approval safety and truthful status", () => {
       expect.objectContaining({
         manualFinance,
         partialCompletionApproved: true,
+        useWebsitePolicy: true,
       }),
       expect.any(Object)
+    );
+    expect(mocks.approve.mutate.mock.calls.at(-1)![0]).not.toHaveProperty(
+      "refundOverrideCents"
     );
   });
   it("invalidates preview and consent when original terms or matched reservation change", () => {
@@ -540,12 +807,49 @@ describe("cancellation approval safety and truthful status", () => {
   });
   it("ignores a stale preview response after selection changed", () => {
     selectBooking();
-    byText("Preview policy & refund").props.onClick();
     const old = mocks.preview.mutate.mock.calls.at(-1)![1];
     change("cancellation-booking-7", "202");
     old.onSuccess(preview());
     render();
     expect(byId("cancellation-contact-7")).toBeUndefined();
+  });
+  it("keeps a newer override quote when an older automatic preview resolves late", () => {
+    selectBooking();
+    const stale = mocks.preview.mutate.mock.calls.at(-1)![1];
+    change("cancellation-refund-7", "125.00");
+    render();
+    byText("Preview policy & refund").props.onClick();
+    const updated = preview();
+    updated.token = "b".repeat(64);
+    updated.finance.automatic = false;
+    updated.finance.refundCents = 12500;
+    mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(updated);
+    stale.onSuccess(preview());
+    const html = render();
+    expect(html).toContain("Owner-reviewed refund: $125.00");
+    check("cancellation-contact-7");
+    check("cancellation-partial-7");
+    render();
+    byText("Review final cancellation confirmation").props.onClick();
+    render();
+    byText("Approve cancellation & notify").props.onClick();
+    expect(mocks.approve.mutate.mock.calls.at(-1)![0]).toEqual(
+      expect.objectContaining({
+        token: updated.token,
+        refundOverrideCents: 12500,
+        useWebsitePolicy: true,
+      })
+    );
+  });
+  it("rejects a preview response carrying different reservation identifiers", () => {
+    selectBooking();
+    const mismatched = preview();
+    mismatched.booking.id = 202;
+    mocks.preview.mutate.mock.calls.at(-1)![1].onSuccess(mismatched);
+    render();
+    expect(byId("cancellation-contact-7")).toBeUndefined();
+    expect(byText("Review final cancellation confirmation")).toBeUndefined();
+    expect(mocks.approve.mutate).not.toHaveBeenCalled();
   });
   it("locks new approvals after an interrupted outcome and only resumes the existing operation", () => {
     loadPreview();

@@ -17,9 +17,9 @@ import {
   cancellationCompletions,
   cancellationRequests,
 } from "../drizzle/cancellation-schema";
-import { FUTURE_DIRECT_CANCELLATION_POLICY_ID } from "../shared/cancellationPolicy";
 import {
   cancellationDaysBeforeArrival,
+  cancellationRefundCents,
   cancellationRefundPercent,
   type CancellationCompletionResult,
   type CancellationPreview,
@@ -39,7 +39,11 @@ import {
   readCancellationReservation,
   outstandingCancellationCharges,
 } from "./cancellation-provider";
-import { verifyCancellationRefund } from "./cancellation-finance";
+import {
+  cancellationMoneyCents,
+  verifyCancellationRefund,
+} from "./cancellation-finance";
+import { resolveCancellationReviewPolicy } from "./cancellation-policy-review";
 import { ENV } from "./_core/env";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -51,6 +55,8 @@ export interface ManualCancellationFinance {
 }
 type SavedQuote = CancellationPreview & {
   manualFinance?: ManualCancellationFinance;
+  useWebsitePolicy?: boolean;
+  refundOverrideCents?: number;
   paymentIntentId: string | null;
   depositIntentId: string | null;
   fingerprint: string;
@@ -125,7 +131,23 @@ export async function cancellationCandidates(requestId: number) {
     )
     .orderBy(desc(bookings.checkIn))
     .limit(100);
-  return { bookings: rows };
+  const active = rows.filter(row => ["paid", "confirmed"].includes(row.status));
+  const reference = request.reservationReference.trim();
+  const exact = active.filter(
+    row =>
+      reference === String(row.id) ||
+      reference === `#${row.id}` ||
+      reference === `RCS-${row.id}`
+  );
+  return {
+    bookings: rows,
+    suggestedBookingId:
+      exact.length === 1
+        ? exact[0].id
+        : active.length === 1
+          ? active[0].id
+          : null,
+  };
 }
 
 function verifyMatch(booking: Booking, reservation: Record<string, any>) {
@@ -156,8 +178,14 @@ export async function previewCancellation(input: {
   requestId: number;
   bookingId: number;
   manualFinance?: ManualCancellationFinance;
+  useWebsitePolicy?: boolean;
+  refundOverrideCents?: number;
   expiresAt?: number;
 }): Promise<SavedQuote> {
+  if (input.manualFinance && input.refundOverrideCents !== undefined)
+    throw fail(
+      "Choose either a dollar-only override or advanced documented terms, not both."
+    );
   const db = await database();
   const [request] = await db
     .select()
@@ -252,41 +280,82 @@ export async function previewCancellation(input: {
     blockers.push(
       "A stay change or extension is still open. Finish or close that operation before canceling."
     );
-  const policy = policies[0];
+  // A manual-link snapshot may predate the final booking attachment. Resolve it read-only.
+  const linkPolicies = links.length
+    ? await db
+        .select()
+        .from(bookingCancellationPolicies)
+        .where(
+          inArray(
+            bookingCancellationPolicies.manualLinkId,
+            links.map(link => link.id)
+          )
+        )
+    : [];
+  const policy = resolveCancellationReviewPolicy({
+    snapshots: [
+      ...policies,
+      ...linkPolicies.filter(
+        row => !policies.some(existing => existing.id === row.id)
+      ),
+    ],
+    requestedAt: request.requestedAt,
+    useWebsitePolicy: input.useWebsitePolicy,
+    manual: input.manualFinance,
+  });
+  if (policy.blocker) blockers.push(policy.blocker);
   const days = cancellationDaysBeforeArrival(
     booking.checkIn,
     request.requestedAt
   );
-  const recognized =
-    policy?.policyId === FUTURE_DIRECT_CANCELLATION_POLICY_ID &&
-    policy.acceptedAt != null &&
-    policy.acceptedAt > 0 &&
-    policy.acceptedAt <= request.requestedAt;
+  const recognized = policy.recognized;
   const percent = recognized ? cancellationRefundPercent(days) : null;
   let finance: CancellationPreview["finance"] = {
     automatic: false,
     refundCents: null,
     nightlyCents: null,
     paidCents: null,
+    suggestedRefundCents: null,
+    calculationSource: "booking",
     explanation:
       "The original policy or actual received nightly allocation requires documented owner review.",
   };
   let paymentIntentId: string | null = null;
+  const standardPricing =
+    booking.bookingSource === "website" &&
+    !links.length &&
+    !changes.length &&
+    !extensions.length;
+  if (recognized && standardPricing) {
+    try {
+      const nightly =
+        cancellationMoneyCents(booking.subtotal) -
+        cancellationMoneyCents(booking.discountCodeAmount ?? "0");
+      if (nightly < 0) throw new Error("Invalid nightly basis");
+      const calculated = cancellationRefundCents(nightly, percent!);
+      finance = {
+        ...finance,
+        nightlyCents: nightly,
+        refundCents: calculated,
+        suggestedRefundCents: calculated,
+        explanation:
+          "Calculated from the booking's nightly subtotal after discounts and the original request date. Cleaning, tax, other fees and the separate deposit are excluded. This calculation alone does not verify funds received or authorize an automatic refund.",
+      };
+    } catch {
+      finance.explanation =
+        "The stored nightly allocation needs owner review. Enter the dollar amount without retyping the displayed policy.";
+    }
+  }
   if (recognized && percent === 0) {
     finance = {
       ...finance,
       automatic: true,
       refundCents: 0,
+      suggestedRefundCents: 0,
       explanation:
-        "The booked policy provides no nightly refund for this request date. This does not claim the reservation was fully paid or waive outstanding collection checks.",
+        "The displayed approved policy provides no nightly refund for this request date. This does not claim the reservation was fully paid or waive outstanding collection checks.",
     };
-  } else if (
-    recognized &&
-    booking.bookingSource === "website" &&
-    !links.length &&
-    !changes.length &&
-    !extensions.length
-  ) {
+  } else if (recognized && standardPricing) {
     try {
       const verified = await verifyCancellationRefund(
         stripe,
@@ -298,15 +367,15 @@ export async function previewCancellation(input: {
         refundCents: verified.refundCents,
         nightlyCents: verified.nightlyCents,
         paidCents: verified.paidCents,
+        suggestedRefundCents: verified.refundCents,
+        calculationSource: "verified_receipt",
         explanation:
           "Verified original captured USD Stripe receipt and discounted lodging line. Cleaning, tax, other fees and the separate deposit are excluded.",
       };
       paymentIntentId = verified.paymentIntentId;
-    } catch (error) {
-      finance.explanation =
-        error instanceof Error
-          ? error.message
-          : "Payment verification requires owner review.";
+    } catch {
+      finance.explanation +=
+        " The original captured payment could not be independently verified for automatic refunding. The displayed amount is a policy calculation only; complete any positive refund through the original payment channel and record its confirmation.";
     }
   }
   if (input.manualFinance) {
@@ -314,12 +383,33 @@ export async function previewCancellation(input: {
       ...finance,
       automatic: input.manualFinance.refundCents === 0,
       refundCents: input.manualFinance.refundCents,
+      calculationSource: "manual",
       explanation: `Owner-reviewed historical policy and exact refund outcome: ${input.manualFinance.evidence}. ${input.manualFinance.refundCents > 0 ? "Refund must be completed through its original collection channel and recorded separately; this approval does not automatically move that amount." : "Owner explicitly confirmed no refund is due."}`,
     };
     paymentIntentId = null;
-  } else if (!finance.automatic) {
+  } else if (input.refundOverrideCents !== undefined) {
+    if (!policy.text || policy.blocker)
+      throw fail(
+        "Resolve the displayed cancellation policy before approving a dollar override."
+      );
+    if (
+      !Number.isSafeInteger(input.refundOverrideCents) ||
+      input.refundOverrideCents < 0 ||
+      input.refundOverrideCents > 100000000
+    )
+      throw fail("Enter a valid non-negative refund amount.");
+    finance = {
+      ...finance,
+      automatic: input.refundOverrideCents === 0,
+      refundCents: input.refundOverrideCents,
+      calculationSource: "manual",
+      explanation: `Owner-entered refund amount using the displayed policy. ${input.refundOverrideCents > 0 ? "Complete this amount through the original payment channel and record its confirmation; no automatic refund is authorized by this override." : "Owner explicitly confirmed no refund is due."}`,
+    };
+    paymentIntentId = null;
+  }
+  if (finance.refundCents === null) {
     blockers.push(
-      "Enter the original booked policy, exact owner-reviewed refund outcome and evidence under manual finance review. Current terms are never silently applied to an older booking."
+      "The nightly allocation needs owner review for this manual/changed booking. Enter the refund dollar amount; the resolved policy does not need to be retyped."
     );
   }
   const details = outstandingCancellationCharges(charges);
@@ -362,14 +452,16 @@ export async function previewCancellation(input: {
       hostawayReservationId: booking.hostawayReservationId,
     },
     policy: {
-      text: input.manualFinance?.policyText ?? policy?.policyText ?? null,
+      text: policy.text,
+      source: policy.source,
       daysBeforeArrival: days,
-      refundPercent: input.manualFinance ? null : percent,
-      evidence: input.manualFinance
-        ? `Owner-reviewed evidence: ${input.manualFinance.evidence}`
-        : recognized
-          ? "Immutable booked policy and recorded acceptance"
-          : "No machine-verifiable accepted policy snapshot",
+      refundPercent:
+        input.manualFinance ||
+        (input.refundOverrideCents !== undefined &&
+          input.refundOverrideCents !== finance.suggestedRefundCents)
+          ? null
+          : percent,
+      evidence: policy.evidence,
     },
     finance,
     collections: { requiresFollowUp: details.length > 0, details },
@@ -380,6 +472,10 @@ export async function previewCancellation(input: {
     expiresAt: input.expiresAt ?? Date.now() + 15 * 60000,
     existing: null,
     ...(input.manualFinance ? { manualFinance: input.manualFinance } : {}),
+    ...(input.useWebsitePolicy ? { useWebsitePolicy: true } : {}),
+    ...(input.refundOverrideCents !== undefined
+      ? { refundOverrideCents: input.refundOverrideCents }
+      : {}),
     paymentIntentId,
     depositIntentId: booking.depositHoldIntentId,
     fingerprint: JSON.stringify({
@@ -411,6 +507,8 @@ export async function approveCancellation(
     partialCompletionApproved: boolean;
     notes: string;
     manualFinance?: ManualCancellationFinance;
+    useWebsitePolicy?: boolean;
+    refundOverrideCents?: number;
   },
   actor: string
 ) {
@@ -447,6 +545,12 @@ export async function approveCancellation(
     throw fail(
       "Explicitly approve the listed follow-up items before canceling the reservation."
     );
+  const approvalNotes = [
+    `Owner verified the original booking contact and confirmed the exact reservation. Policy basis: ${quote.policy.source ?? "saved review"}. Request date: ${new Date(quote.requestedAt ?? JSON.parse(quote.fingerprint).requestedAt).toISOString()}. Days before arrival: ${quote.policy.daysBeforeArrival}. Approved refund (USD cents): ${quote.finance.refundCents ?? "unknown"}.`,
+    input.notes.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n");
   await db.transaction(async tx => {
     const [booking] = await tx
       .select()
@@ -507,7 +611,7 @@ export async function approveCancellation(
         quoteJson: JSON.stringify(quote),
         approvedBy: actor.slice(0, 128),
         approvedAt: Date.now(),
-        notes: input.notes,
+        notes: approvalNotes,
         partialCompletionApproved: input.partialCompletionApproved ? 1 : 0,
       })
       .onDuplicateKeyUpdate({
@@ -526,7 +630,7 @@ export async function approveCancellation(
       .update(cancellationRequests)
       .set({
         status: "reviewed",
-        reviewNotes: input.notes,
+        reviewNotes: approvalNotes,
         reviewedBy: actor.slice(0, 128),
         reviewedAt: Date.now(),
       })
@@ -803,6 +907,7 @@ export async function resumeCancellation(
         requestedAt:
           quote.requestedAt ?? JSON.parse(quote.fingerprint).requestedAt,
         refundPercent: quote.policy.refundPercent,
+        policySource: quote.policy.source,
         policyText: quote.policy.text,
         refundCents: quote.finance.refundCents,
         refundStatus:

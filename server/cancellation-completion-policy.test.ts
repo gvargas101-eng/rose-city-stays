@@ -256,7 +256,7 @@ describe("truthful cancellation outcome email templates", () => {
 
   it("explains no refund according to the applicable booked policy", () => {
     const { guest } = formatCancellationEmails({ ...outcome, refundCents: 0, refundStatus: "not_required" });
-    expect(guest.text).toContain("applicable policy agreed to when your reservation was booked, no rental refund is due");
+    expect(guest.text).toContain("applicable policy used for this cancellation review, no rental refund is due");
     expect(guest.text).toContain("This cancellation approval has not issued a rental refund");
     expect(guest.text).not.toContain("No rental refund has been issued");
   });

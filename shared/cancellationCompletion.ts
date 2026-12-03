@@ -43,6 +43,7 @@ export interface CancellationPreview {
     daysBeforeArrival: number;
     refundPercent: number | null;
     evidence: string;
+    source?: "booking_snapshot" | "owner_website" | "manual";
   };
   finance: {
     automatic: boolean;
@@ -50,6 +51,8 @@ export interface CancellationPreview {
     paidCents: number | null;
     nightlyCents: number | null;
     explanation: string;
+    suggestedRefundCents?: number | null;
+    calculationSource?: "verified_receipt" | "booking" | "manual";
   };
   collections: { requiresFollowUp: boolean; details: string[] };
   deposit: { status: string; requiresFollowUp: boolean };

@@ -68,6 +68,8 @@ export const cancellationsRouter = router({
         requestId: z.number().int().positive(),
         bookingId: z.number().int().positive(),
         manualFinance: manualFinance.optional(),
+        useWebsitePolicy: z.boolean().optional(),
+        refundOverrideCents: z.number().int().min(0).max(100000000).optional(),
       })
     )
     .mutation(({ input }) => previewCancellation(input)),
@@ -80,8 +82,10 @@ export const cancellationsRouter = router({
         expiresAt: z.number().int().positive(),
         contactVerified: z.literal(true),
         partialCompletionApproved: z.boolean(),
-        notes: z.string().trim().min(1).max(4000),
+        notes: z.string().trim().max(4000).default(""),
         manualFinance: manualFinance.optional(),
+        useWebsitePolicy: z.boolean().optional(),
+        refundOverrideCents: z.number().int().min(0).max(100000000).optional(),
       })
     )
     .mutation(({ input, ctx }) =>

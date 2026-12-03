@@ -83,7 +83,7 @@ export function cancellationRefundOutcome(
     return "Manual finance follow-up — refund amount is not confirmed. This is not a $0 refund decision.";
   if (preview.finance.refundCents === 0)
     return preview.finance.automatic && preview.policy.refundPercent !== null
-      ? "No refund ($0.00) under the original booked policy."
+      ? "No refund ($0.00) under the policy shown in this preview."
       : "Owner-reviewed no-refund outcome: $0.00. No automatic refund is authorized.";
   if (!preview.finance.automatic)
     return `Owner-reviewed refund: ${money(preview.finance.refundCents)}. Manual finance follow-up in the original payment system; no automatic refund is authorized.`;
@@ -96,7 +96,7 @@ export function canApproveCancellation(
   requestId: number,
   contactVerified: boolean,
   partialApproved: boolean,
-  notes: string,
+  _notes = "",
   now = Date.now()
 ): boolean {
   return (
@@ -112,7 +112,6 @@ export function canApproveCancellation(
     !!preview.token &&
     preview.expiresAt > now &&
     contactVerified &&
-    !!notes.trim() &&
     (!requiresPartialCompletion(preview) || partialApproved)
   );
 }
@@ -139,18 +138,45 @@ export function CancellationPreviewDetails({
         </p>
       </div>
       <div className="space-y-2">
-        <h4 className="font-semibold">Original booked policy & evidence</h4>
+        <h4 className="font-semibold">
+          {preview.policy.source === "owner_website"
+            ? "Current website policy — owner-applied at approval"
+            : preview.policy.source === "manual"
+              ? "Different documented terms — owner-reviewed"
+              : "Saved booking-time policy & evidence"}
+        </h4>
+        {preview.policy.source === "owner_website" && (
+          <p className="rounded-md bg-amber-50 p-3 text-amber-950">
+            Booking-time policy evidence is missing. The owner will apply the
+            current website 14/7 policy at approval: 100% of eligible nightly
+            rent at 14+ days, 50% at 7–13 days, and 0% at fewer than 7 days.
+            This is not evidence of the guest’s original agreement and does not
+            change the stored booking-time policy snapshot.
+          </p>
+        )}
         <p className="whitespace-pre-wrap break-words">
           {preview.policy.text ||
-            "Original policy text unavailable — manual policy verification required."}
+            "Policy text unavailable — review the preview blockers before approval."}
         </p>
         <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words">
           Evidence: {preview.policy.evidence}
         </p>
+        {preview.policy.source === "booking_snapshot" && (
+          <p className="text-xs text-muted-foreground">
+            A saved or assigned policy alone does not establish guest
+            acceptance. See the evidence above for what was recorded.
+          </p>
+        )}
         <p>
           {preview.policy.daysBeforeArrival} calendar days before arrival at the
           time this request was received (Central Time), not today.
         </p>
+        {preview.requestedAt !== undefined && (
+          <p className="text-xs text-muted-foreground">
+            Original request received: {centralTime(preview.requestedAt)}{" "}
+            Central Time.
+          </p>
+        )}
         <p>
           Nightly refund rate:{" "}
           {preview.policy.refundPercent === null
@@ -162,8 +188,24 @@ export function CancellationPreviewDetails({
         className={`rounded-lg border p-4 space-y-2 ${partial ? "border-amber-200 bg-amber-50 text-amber-950" : "border-border bg-muted/40"}`}
       >
         <h4 className="font-semibold">Refund & payment review</h4>
-        <p>Paid / recorded receipts: {money(preview.finance.paidCents)}</p>
+        <p>Paid / recorded amount: {money(preview.finance.paidCents)}</p>
         <p>Nightly refund basis: {money(preview.finance.nightlyCents)}</p>
+        {preview.finance.suggestedRefundCents !== undefined && (
+          <p>
+            Calculated policy refund:{" "}
+            {money(preview.finance.suggestedRefundCents)}
+          </p>
+        )}
+        {preview.finance.calculationSource && (
+          <p className="text-xs">
+            Calculation source:{" "}
+            {preview.finance.calculationSource === "verified_receipt"
+              ? "Verified payment receipt"
+              : preview.finance.calculationSource === "booking"
+                ? "Booking records — payment receipts are not independently verified"
+                : "Manual owner review"}
+          </p>
+        )}
         <p className="font-medium">{cancellationRefundOutcome(preview)}</p>
         <p className="text-xs whitespace-pre-wrap break-words">
           {preview.finance.explanation}
@@ -636,10 +678,14 @@ export function CancellationAction({
   const [previewManualFinance, setPreviewManualFinance] = useState<
     ManualFinanceReview | undefined
   >();
+  const [previewOverrideCents, setPreviewOverrideCents] = useState<
+    number | undefined
+  >();
   const [recordingRefund, setRecordingRefund] = useState(false);
   const [recordingEmail, setRecordingEmail] = useState(false);
   const selectionVersion = useRef(0);
   const operationInFlight = useRef(false);
+  const autoSelectionAttempted = useRef(false);
   const candidates = trpc.cancellations.candidates.useQuery(
     { requestId },
     { enabled: expanded, retry: false }
@@ -653,17 +699,15 @@ export function CancellationAction({
   const busy =
     approve.isPending || resume.isPending || recordingRefund || recordingEmail;
   const locked = busy || !!operation || attemptUncertain;
-  const manualEntered = !!(
-    manualPolicy.trim() ||
-    manualDollars.trim() ||
-    manualEvidence.trim()
-  );
+  const manualEntered = !!(manualPolicy.trim() || manualEvidence.trim());
+  const overrideEntered = !!manualDollars.trim();
   const manualCents = parseRefundDollars(manualDollars);
   const manualValid =
-    !manualEntered ||
-    (manualPolicy.trim().length >= 20 &&
-      manualEvidence.trim().length >= 10 &&
-      manualCents !== null);
+    (!overrideEntered || manualCents !== null) &&
+    (!manualEntered ||
+      (manualPolicy.trim().length >= 20 &&
+        manualEvidence.trim().length >= 10 &&
+        manualCents !== null));
   const ready =
     !busy &&
     !attemptUncertain &&
@@ -689,10 +733,43 @@ export function CancellationAction({
     return () => clearTimeout(timer);
   }, [preview]);
 
+  useEffect(() => {
+    if (
+      !expanded ||
+      locked ||
+      bookingId !== null ||
+      candidates.isLoading ||
+      candidates.isFetching ||
+      candidates.isError ||
+      !candidates.data ||
+      autoSelectionAttempted.current
+    )
+      return;
+    autoSelectionAttempted.current = true;
+    const data = candidates.data;
+    const active = data.bookings.filter(booking =>
+      ["paid", "confirmed"].includes(booking.status)
+    );
+    const suggested = active.find(
+      booking => booking.id === data.suggestedBookingId
+    );
+    const match = suggested ?? (active.length === 1 ? active[0] : undefined);
+    if (match) changeBooking(String(match.id));
+  }, [
+    expanded,
+    locked,
+    bookingId,
+    candidates.data,
+    candidates.isLoading,
+    candidates.isFetching,
+    candidates.isError,
+  ]);
+
   function invalidatePreview() {
     selectionVersion.current += 1;
     setPreview(null);
     setPreviewManualFinance(undefined);
+    setPreviewOverrideCents(undefined);
     setContactVerified(false);
     setPartialApproved(false);
     setConfirmOpen(false);
@@ -702,34 +779,59 @@ export function CancellationAction({
 
   function changeBooking(value: string) {
     invalidatePreview();
-    setBookingId(value ? Number(value) : null);
+    const nextBookingId = value ? Number(value) : null;
+    setBookingId(nextBookingId);
     setManualPolicy("");
     setManualDollars("");
     setManualEvidence("");
+    if (nextBookingId) loadPreview(nextBookingId, true);
   }
 
-  function loadPreview() {
-    if (!bookingId || locked || previewMutation.isPending || !manualValid)
+  function loadPreview(selectedBookingId = bookingId, useCalculated = false) {
+    if (
+      !selectedBookingId ||
+      locked ||
+      (!useCalculated && (previewMutation.isPending || !manualValid))
+    )
       return;
     const version = ++selectionVersion.current;
-    const manualFinance = manualEntered
-      ? {
-          policyText: manualPolicy.trim(),
-          refundCents: manualCents!,
-          evidence: manualEvidence.trim(),
-        }
-      : undefined;
+    const manualFinance =
+      !useCalculated && manualEntered
+        ? {
+            policyText: manualPolicy.trim(),
+            refundCents: manualCents!,
+            evidence: manualEvidence.trim(),
+          }
+        : undefined;
+    const refundOverrideCents =
+      !useCalculated && !manualFinance && overrideEntered
+        ? manualCents!
+        : undefined;
     setPreview(null);
+    setPreviewManualFinance(undefined);
+    setPreviewOverrideCents(undefined);
     setContactVerified(false);
     setPartialApproved(false);
     setConfirmOpen(false);
     previewMutation.mutate(
-      { requestId, bookingId, ...(manualFinance ? { manualFinance } : {}) },
+      {
+        requestId,
+        bookingId: selectedBookingId,
+        useWebsitePolicy: true,
+        ...(manualFinance ? { manualFinance } : {}),
+        ...(refundOverrideCents !== undefined ? { refundOverrideCents } : {}),
+      },
       {
         onSuccess: next => {
-          if (version !== selectionVersion.current) return;
+          if (
+            version !== selectionVersion.current ||
+            next.requestId !== requestId ||
+            next.booking.id !== selectedBookingId
+          )
+            return;
           setExpired(next.expiresAt <= Date.now());
           setPreviewManualFinance(manualFinance);
+          setPreviewOverrideCents(refundOverrideCents);
           setPreview(next);
         },
       }
@@ -776,8 +878,12 @@ export function CancellationAction({
         contactVerified: true,
         partialCompletionApproved: partialApproved,
         notes: notes.trim(),
+        useWebsitePolicy: true,
         ...(previewManualFinance
           ? { manualFinance: previewManualFinance }
+          : {}),
+        ...(previewOverrideCents !== undefined
+          ? { refundOverrideCents: previewOverrideCents }
           : {}),
       },
       {
@@ -848,7 +954,7 @@ export function CancellationAction({
               onChange={event => changeBooking(event.target.value)}
             >
               <option value="">
-                Choose the exact booking — no automatic selection
+                Choose the exact booking when multiple matches remain
               </option>
               {candidates.data?.bookings.map(booking => (
                 <option key={booking.id} value={booking.id}>
@@ -866,18 +972,77 @@ export function CancellationAction({
               </p>
             )}
             {!operation && !attemptUncertain && (
+              <div className="rounded-lg border border-border p-3 space-y-3 text-sm">
+                <p className="text-xs text-muted-foreground">
+                  A read-only preview loads for a single active match, a server
+                  reference match, or your selected booking. Nothing is
+                  cancelled, refunded, or sent until you verify the original
+                  contact and confirm approval. Saved booking terms take
+                  precedence; missing policy evidence uses the current website
+                  14/7 terms applied by the owner at approval, not a claim of
+                  historical guest acceptance.
+                </p>
+                <div>
+                  <Label htmlFor={`cancellation-refund-${requestId}`}>
+                    Refund override (optional, USD)
+                  </Label>
+                  <input
+                    id={`cancellation-refund-${requestId}`}
+                    type="text"
+                    inputMode="decimal"
+                    className="block w-full rounded-md border border-border bg-background px-3 py-2 mt-2"
+                    disabled={locked || previewMutation.isPending}
+                    value={manualDollars}
+                    placeholder="Leave blank to use calculated amount"
+                    onChange={event => {
+                      invalidatePreview();
+                      setManualDollars(event.target.value);
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Enter 0 for no refund. A dollar-only override does not
+                    require custom policy text, evidence, or handwritten notes.
+                    Refresh the preview to review any change.
+                  </p>
+                </div>
+                {overrideEntered && manualCents === null && (
+                  <p role="alert" className="text-xs text-amber-800">
+                    Use a non-negative dollar amount with no more than two
+                    decimal places (maximum $1,000,000.00).
+                  </p>
+                )}
+                <Button
+                  variant="ghost"
+                  disabled={!bookingId || locked || previewMutation.isPending}
+                  onClick={() => {
+                    invalidatePreview();
+                    setManualDollars("");
+                    setManualPolicy("");
+                    setManualEvidence("");
+                    loadPreview(bookingId, true);
+                  }}
+                >
+                  Use calculated amount
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  Reset uses the saved policy or owner-applied website policy
+                  and clears any different documented terms below.
+                </p>
+              </div>
+            )}
+            {!operation && !attemptUncertain && (
               <details className="rounded-lg border border-border p-3">
                 <summary className="cursor-pointer text-sm font-medium">
-                  Optional: owner-reviewed policy & manual refund outcome
+                  Advanced: use different documented terms
                 </summary>
                 <div className="mt-3 space-y-3 text-sm">
                   <p className="text-xs text-muted-foreground">
-                    Leave all fields blank to use the original saved policy by
-                    default. For older or manual bookings, document the terms
-                    actually agreed to and the exact approved refund. This does
-                    not replace the historical policy snapshot or authorize an
-                    automatic Stripe refund. All three fields are required if
-                    any is supplied.
+                    Only use this for a genuinely different documented
+                    historical agreement. Enter its policy text, evidence, and
+                    exact refund using the dollar field above. This does not
+                    replace a stored snapshot or authorize an automatic Stripe
+                    refund. These fields are not required for the standard
+                    policy or a dollar-only override.
                   </p>
                   <div>
                     <Label htmlFor={`cancellation-policy-${requestId}`}>
@@ -895,24 +1060,6 @@ export function CancellationAction({
                         setManualPolicy(event.target.value);
                       }}
                       className="mt-2"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor={`cancellation-refund-${requestId}`}>
-                      Exact owner-approved refund (USD; enter 0 for no refund)
-                    </Label>
-                    <input
-                      id={`cancellation-refund-${requestId}`}
-                      type="text"
-                      inputMode="decimal"
-                      className="block w-full rounded-md border border-border bg-background px-3 py-2 mt-2"
-                      disabled={locked || previewMutation.isPending}
-                      value={manualDollars}
-                      placeholder="0.00"
-                      onChange={event => {
-                        invalidatePreview();
-                        setManualDollars(event.target.value);
-                      }}
                     />
                   </div>
                   <div>
@@ -936,9 +1083,10 @@ export function CancellationAction({
                   </div>
                   {manualEntered && !manualValid && (
                     <p role="alert" className="text-xs text-amber-800">
-                      Complete all three fields. Use a non-negative dollar
-                      amount with no more than two decimal places (maximum
-                      $1,000,000.00).
+                      For different documented terms, provide policy text (at
+                      least 20 characters), evidence (at least 10 characters),
+                      and an exact refund amount above. Clear these advanced
+                      fields to use the standard policy.
                     </p>
                   )}
                 </div>
@@ -953,7 +1101,7 @@ export function CancellationAction({
                   previewMutation.isPending ||
                   !manualValid
                 }
-                onClick={loadPreview}
+                onClick={() => loadPreview()}
               >
                 {previewMutation.isPending
                   ? "Preparing preview…"
@@ -967,6 +1115,7 @@ export function CancellationAction({
                   locked || candidates.isFetching || previewMutation.isPending
                 }
                 onClick={() => {
+                  autoSelectionAttempted.current = false;
                   changeBooking("");
                   void candidates.refetch();
                 }}
@@ -1083,7 +1232,7 @@ export function CancellationAction({
               )}
               <div>
                 <Label htmlFor={`cancellation-notes-${requestId}`}>
-                  Approval & follow-up notes (required)
+                  Approval & follow-up notes (optional)
                 </Label>
                 <Textarea
                   id={`cancellation-notes-${requestId}`}
@@ -1093,7 +1242,7 @@ export function CancellationAction({
                   value={notes}
                   disabled={busy}
                   onChange={event => setNotes(event.target.value)}
-                  placeholder="Record original-contact verification, policy evidence, and responsibility for any outstanding work. No card data or door codes."
+                  placeholder="Optional context or follow-up responsibility. Routine approval details are recorded automatically. No card data or door codes."
                 />
               </div>
               <Button
@@ -1145,6 +1294,20 @@ export function CancellationAction({
                 Paid: {money(preview.finance.paidCents)} · Nightly basis:{" "}
                 {money(preview.finance.nightlyCents)}
               </p>
+              <p className="font-medium">
+                {preview.policy.source === "owner_website"
+                  ? "Missing booking-time evidence: current website 14/7 policy will be owner-applied at approval, not treated as the guest’s original agreement."
+                  : preview.policy.source === "manual"
+                    ? "Different documented terms reviewed by owner."
+                    : "Saved booking-time policy and evidence shown above; guest acceptance is not inferred."}
+              </p>
+              {previewOverrideCents !== undefined && (
+                <p>
+                  Owner dollar override: {money(previewOverrideCents)}{" "}
+                  (calculated policy amount:{" "}
+                  {money(preview.finance.suggestedRefundCents ?? null)}).
+                </p>
+              )}
               <p>
                 Guest notification: {preview.booking.guestEmail}
                 <br />

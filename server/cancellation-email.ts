@@ -244,6 +244,7 @@ export interface CancellationEmailInput {
   requestedAt?: number | null;
   /** Saved reviewed percentage; null for historical/manual decisions, never guessed from today's terms. */
   refundPercent?: number | null;
+  policySource?: "booking_snapshot" | "owner_website" | "manual";
   policyText: string | null;
   refundCents: number | null;
   refundStatus: string;
@@ -328,9 +329,13 @@ function refundEligibilityText(
     style: "currency",
     currency: "USD",
   }).format(input.refundCents / 100);
+  const basis =
+    input.policySource === "owner_website"
+      ? "Under the website cancellation policy applied by your host to this cancellation"
+      : "Based on the cancellation policy associated with your booking";
   return input.refundPercent === 100
-    ? `Based on the cancellation policy associated with your booking, your cancellation qualifies for a 100% refund of your nightly accommodation charges, after any discounts, totaling ${amount}. Cleaning fees and taxes are non-refundable and are not included in this amount.`
-    : `Based on the cancellation policy associated with your booking, your cancellation qualifies for a 50% refund of your nightly accommodation charges, after any discounts, totaling ${amount}. The remaining accommodation charges, cleaning fees, and taxes are non-refundable.`;
+    ? `${basis}, your cancellation qualifies for a 100% refund of your nightly accommodation charges, after any discounts, totaling ${amount}. Cleaning fees and taxes are non-refundable and are not included in this amount.`
+    : `${basis}, your cancellation qualifies for a 50% refund of your nightly accommodation charges, after any discounts, totaling ${amount}. The remaining accommodation charges, cleaning fees, and taxes are non-refundable.`;
 }
 
 function rentalRefundText(input: CancellationEmailInput): string {
@@ -341,7 +346,9 @@ function rentalRefundText(input: CancellationEmailInput): string {
       input.policyText?.trim() &&
       ["verified", "not_required"].includes(input.refundStatus)
     ) {
-      return "Under the applicable policy agreed to when your reservation was booked, no rental refund is due for this cancellation approval. This cancellation approval has not issued a rental refund.";
+      if (input.policySource === "owner_website")
+        return "Under the website policy approved by your host for this cancellation, no rental refund is due. This cancellation approval has not issued a rental refund.";
+      return "Under the applicable policy used for this cancellation review, no rental refund is due for this cancellation approval. This cancellation approval has not issued a rental refund.";
     }
     return "The current rental refund calculation is $0.00, but the outcome requires follow-up under the applicable booked policy. No rental refund is confirmed.";
   }
@@ -403,7 +410,7 @@ export function formatCancellationEmails(input: CancellationEmailInput): {
   const collections = collectionText(input.collectionsStatus);
   const deposit = depositText(input.depositStatus);
   const policy = input.policyText?.trim()
-    ? `Booked policy used for this cancellation review:\n${input.policyText.trim()}`
+    ? `${input.policySource === "owner_website" ? "Owner-approved website policy applied to this cancellation (not a saved historical guest agreement)" : "Booked policy used for this cancellation review"}:\n${input.policyText.trim()}`
     : "The applicable booked policy requires follow-up; current policies are not applied retroactively.";
   const subjectBase = confirmed
     ? `Cancellation confirmed — ${booking}`
