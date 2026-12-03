@@ -699,3 +699,9 @@ Dynamic-template validation: 1,072 tests across 60 files passed, along with Type
 
 - [x] Prevent overlapping valid Google connection checks from reporting a false reconnect requirement, while continuing to fail closed for real reconnection, secret rotation, revocation, missing scopes or changed mailbox identity. Keep single-attempt sending and no-blind-resend behavior unchanged.
 - [x] Make connection status and cancellation preview refresh usable without repeated Google sign-in; clarify that approval performs and verifies the linked Hostaway cancellation rather than requiring an earlier manual cancellation. Validate with synthetic concurrency regressions and non-sending authorization checks only; do not perform a real cancellation, refund, deposit action or email test.
+
+## Direct cancellation button on each request — Dec 2, 2026
+
+- [x] Show a prominent Cancel this reservation action directly on the specific cancellation request, opening its matched reservation, policy and refund review on the same page with no Hostaway navigation. Clearly label the actual cancellation confirmation action and retain original-contact verification, signed preview, final owner confirmation, partial-follow-up consent and duplicate prevention. Closed requests must offer details rather than a fresh cancellation. Validate synthetically without canceling a real reservation, issuing a refund or sending mail.
+
+Validation: 31 focused request-action interaction tests passed, including destructive-button labeling, request-scoped preview, closed-request details, no side effects on opening, original-contact confirmation and final approval gating. TypeScript, production build and diff checks passed. No server, database, credential, Hostaway, payment or sending behavior was changed, and no real cancellation/refund/email was performed.

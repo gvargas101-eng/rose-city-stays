@@ -656,9 +656,11 @@ export function EmailOutcomeRecord({
 export function CancellationAction({
   requestId,
   onSaved,
+  requestStatus = "pending",
 }: {
   requestId: number;
   onSaved: () => void;
+  requestStatus?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [bookingId, setBookingId] = useState<number | null>(null);
@@ -913,23 +915,40 @@ export function CancellationAction({
   }
 
   return (
-    <section className="border-t border-border pt-4 space-y-4">
+    <section
+      aria-label={`Cancellation actions for request #${requestId}`}
+      className="border-t border-border pt-4 space-y-4"
+    >
       <div>
         <h3 className="font-semibold">
-          Complete a direct website cancellation
+          Cancel the reservation for this request
         </h3>
         <p className="text-xs text-muted-foreground mt-1">
-          This workflow can cancel the actual reservation and submit the
-          eligible refund and notifications. OTA or unmatched reservations need
-          review in the original booking system.
+          Review the matched reservation, policy and refund here, then confirm
+          its cancellation and notifications. No separate Hostaway cancellation
+          is needed. OTA or unmatched reservations still need original-platform
+          review.
         </p>
       </div>
       {!expanded ? (
-        <Button variant="outline" onClick={() => setExpanded(true)}>
-          Find exact booking & preview cancellation
+        <Button
+          type="button"
+          variant={
+            ["resolved", "declined"].includes(requestStatus)
+              ? "outline"
+              : "destructive"
+          }
+          className="w-full sm:w-auto whitespace-normal"
+          aria-expanded={false}
+          aria-controls={`cancellation-review-${requestId}`}
+          onClick={() => setExpanded(true)}
+        >
+          {["resolved", "declined"].includes(requestStatus)
+            ? "View cancellation details"
+            : "Cancel this reservation"}
         </Button>
       ) : (
-        <>
+        <div id={`cancellation-review-${requestId}`} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor={`cancellation-booking-${requestId}`}>
               Match the original reservation
@@ -1246,15 +1265,17 @@ export function CancellationAction({
                 />
               </div>
               <Button
+                type="button"
+                variant="destructive"
                 className="w-full sm:w-auto whitespace-normal"
                 disabled={!ready}
                 onClick={() => setConfirmOpen(true)}
               >
-                Review final cancellation confirmation
+                Cancel reservation & notify
               </Button>
             </div>
           )}
-        </>
+        </div>
       )}
       <Dialog
         open={confirmOpen}
@@ -1374,6 +1395,7 @@ export function CancellationAction({
               Go back
             </Button>
             <Button
+              variant="destructive"
               className="whitespace-normal"
               disabled={!ready}
               onClick={approveCancellation}
@@ -1413,6 +1435,11 @@ function ReviewCard({
       <p className="text-xs text-muted-foreground">
         Received {centralTime(request.requestedAt)} Central Time
       </p>
+      <CancellationAction
+        requestId={request.id}
+        requestStatus={request.status}
+        onSaved={onSaved}
+      />
       <div className="text-sm break-words">
         <p>Submitted email: {request.bookingEmail}</p>
         {request.phone && <p>Submitted phone: {request.phone}</p>}
@@ -1429,7 +1456,6 @@ function ReviewCard({
           Last review: {centralTime(request.reviewedAt)} Central Time
         </p>
       )}
-      <CancellationAction requestId={request.id} onSaved={onSaved} />
       <details className="border-t border-border pt-4">
         <summary className="cursor-pointer text-sm font-medium">
           Optional administrative review — record only
