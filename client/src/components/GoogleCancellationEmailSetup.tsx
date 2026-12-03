@@ -175,13 +175,20 @@ export function GoogleCancellationEmailSetup() {
             }
           >
             {verificationFailed
-              ? "The latest read-only connection check failed. Readiness is not confirmed; check setup or reconnect."
+              ? "The latest read-only connection check failed. Try Check connection again before reconnecting; readiness is not confirmed yet."
               : data.ready
-                ? "Google email credentials are ready for cancellation notifications."
+                ? "Google email credentials are ready for cancellation notifications. You do not need to reconnect for each cancellation."
                 : data.connected
-                  ? "Google email is connected, but readiness is not confirmed. Check the connection or reconnect."
+                  ? "Google email is connected, but readiness is not confirmed. Try Check connection first."
                   : "Google client configured — mailbox connection is still required."}
           </p>
+          {data.ready && !verificationFailed && (
+            <p className="text-xs text-muted-foreground">
+              If a request still shows an email warning, select Refresh policy
+              &amp; refund preview in that request to load a fresh approval
+              preview.
+            </p>
+          )}
           {verifiedAt && (
             <p className="text-xs text-muted-foreground">
               Last successful read-only credential verification: {verifiedAt}{" "}
@@ -201,29 +208,42 @@ export function GoogleCancellationEmailSetup() {
         live Admin Cancellation Requests page to connect; preview sites cannot
         connect this mailbox.
       </p>
+      {!liveSite && (
+        <p className="text-xs text-muted-foreground">
+          Preview email status is separate from the live website. A missing
+          preview connection does not mean the live mailbox is disconnected.
+        </p>
+      )}
 
       {data?.clientConfigured && (
         <div className="flex flex-wrap items-center gap-2">
-          <form
-            method="POST"
-            action="/api/cancellation-email/google/start"
-            onSubmit={event => {
-              if (!canConnect || connectionInFlight.current) {
-                event.preventDefault();
-                return;
-              }
-              connectionInFlight.current = true;
-              setConnecting(true);
-            }}
-          >
-            <Button type="submit" size="sm" disabled={!canConnect}>
-              {connecting
-                ? "Opening Google authorization…"
-                : data.connected
-                  ? "Reconnect Google email"
-                  : "Connect Google email"}
-            </Button>
-          </form>
+          <details open={!data.connected} className="space-y-2">
+            <summary className="cursor-pointer text-xs text-muted-foreground">
+              {data.connected
+                ? "Advanced: reconnect Google email (optional)"
+                : "Connect the approved Google mailbox"}
+            </summary>
+            <form
+              method="POST"
+              action="/api/cancellation-email/google/start"
+              onSubmit={event => {
+                if (!canConnect || connectionInFlight.current) {
+                  event.preventDefault();
+                  return;
+                }
+                connectionInFlight.current = true;
+                setConnecting(true);
+              }}
+            >
+              <Button type="submit" size="sm" disabled={!canConnect}>
+                {connecting
+                  ? "Opening Google authorization…"
+                  : data.connected
+                    ? "Reconnect Google email"
+                    : "Connect Google email"}
+              </Button>
+            </form>
+          </details>
           <Button
             type="button"
             variant="outline"

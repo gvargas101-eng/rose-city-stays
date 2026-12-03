@@ -219,6 +219,7 @@ describe("Google cancellation email setup UI", () => {
   });
 
   it("requires an explicit read-only verification action with retries off and refetches status on success", () => {
+    // A failed live check must not be cleared by merely refetching saved status.
     mocks.status.data.connected = true;
     const html = render();
     expect(html).toContain("readiness is not confirmed");
@@ -229,6 +230,27 @@ describe("Google cancellation email setup UI", () => {
     expect(mocks.verify.mutate).toHaveBeenCalledWith();
     options.onSuccess();
     expect(mocks.status.refetch).toHaveBeenCalledOnce();
+  });
+
+  it("keeps reconnect optional for an already connected mailbox and explains how to refresh an old preview", () => {
+    mocks.status.data = { ...configuredStatus(), connected: true, ready: true };
+    const html = render();
+    expect(html).toContain("do not need to reconnect for each cancellation");
+    expect(html).toContain("Refresh policy");
+    expect(html).toContain("refund preview");
+    expect(elements().find(node => node.type === "details").props.open).toBe(
+      false
+    );
+    expect(html).toContain("reconnect Google email (optional)");
+    expect(mocks.verify.mutate).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes preview email status from the live connection", () => {
+    stubLocation("https://preview.example.com");
+    expect(render()).toContain(
+      "does not mean the live mailbox is disconnected"
+    );
+    expect(button("Connect Google email").props.disabled).toBe(true);
   });
 
   it.each(["isLoading", "isPending", "isFetching"] as const)(

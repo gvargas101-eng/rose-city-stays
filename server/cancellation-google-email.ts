@@ -198,6 +198,22 @@ interface StoredConnection {
   connection: Connection;
 }
 
+// Credential identity excludes the mutable verification timestamp. Updating that
+// timestamp re-encrypts the same credentials and must not look like a reconnect.
+function credentialFingerprint(saved: Connection): string {
+  return digest(
+    JSON.stringify([
+      storageKey("connection"),
+      saved.clientId,
+      saved.email,
+      saved.subject,
+      saved.refreshToken,
+      saved.generation,
+      saved.refreshExpiresAt,
+    ])
+  );
+}
+
 async function connection(): Promise<StoredConnection | null> {
   const value = await read(storageKey("connection"));
   if (!value) return null;
@@ -286,8 +302,8 @@ async function verifyAccess(
   assertScopes(info.scopes);
 }
 
-// Access tokens are short-lived, in-memory only, pinned to the exact encrypted
-// connection. No cached credential survives a reconnection or secret rotation.
+// Access tokens are short-lived, in-memory only, pinned to the exact credential
+// generation. No cached credential survives a reconnection or secret rotation.
 let cached: { fingerprint: string; token: string; until: number } | undefined;
 export async function getGoogleCancellationAccessToken(
   force = false
@@ -298,7 +314,7 @@ export async function getGoogleCancellationAccessToken(
       throw failure(
         "Google email is not connected. Complete owner authorization first."
       );
-    const fingerprint = digest(`${config()?.id}:${stored.value}`);
+    const fingerprint = credentialFingerprint(stored.connection);
     if (
       !force &&
       cached?.fingerprint === fingerprint &&
@@ -311,7 +327,8 @@ export async function getGoogleCancellationAccessToken(
     if (!result.token) throw failure();
     await verifyAccess(oauth, result.token, stored.connection.subject);
     // A concurrent reconnect must not restore stale credentials or readiness.
-    if ((await read(storageKey("connection"))) !== stored.value)
+    const current = await connection();
+    if (!current || credentialFingerprint(current.connection) !== fingerprint)
       throw failure(
         "Google connection changed. Refresh the page and verify the new connection."
       );
@@ -385,8 +402,20 @@ export async function getGoogleCancellationEmailStatus(
             eq(siteSettings.value, stored.value)
           )
         );
-      if (result.affectedRows !== 1) throw failure();
-      status.verifiedAt = verifiedAt;
+      if (result.affectedRows === 1) {
+        status.verifiedAt = verifiedAt;
+      } else {
+        // Another successful check may have updated only verifiedAt. Accept its
+        // timestamp, but never treat a new credential generation as verified.
+        const current = await connection();
+        if (
+          !current ||
+          credentialFingerprint(current.connection) !==
+            credentialFingerprint(stored.connection)
+        )
+          throw failure();
+        status.verifiedAt = current.connection.verifiedAt;
+      }
     }
     status.ready = true;
     status.reason = verify

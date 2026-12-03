@@ -489,6 +489,38 @@ describe("Google owner authorization (synthetic, no provider calls)", () => {
 });
 
 describe("Google read-only authorization verification", () => {
+  it("keeps concurrent checks of the same connection ready without requiring reconnect", async () => {
+    seedConnection();
+    const statuses = await Promise.all([
+      getGoogleCancellationEmailStatus(true),
+      getGoogleCancellationEmailStatus(true),
+      getGoogleCancellationEmailStatus(true),
+    ]);
+    expect(statuses.map(status => status.ready)).toEqual([true, true, true]);
+    expect(statuses.every(status => status.connected)).toBe(true);
+  });
+  it("does not invalidate a token when another successful check updates only its verification timestamp", async () => {
+    seedConnection();
+    const tokenInfo = mocks.getTokenInfo.getMockImplementation()!;
+    mocks.getTokenInfo.mockImplementationOnce(async () => {
+      expect((await getGoogleCancellationEmailStatus(true)).ready).toBe(true);
+      return tokenInfo();
+    });
+    await expect(getGoogleCancellationAccessToken(true)).resolves.toBe(
+      "synthetic-refreshed-access-token"
+    );
+  });
+  it("still rejects a real reconnect during token verification", async () => {
+    seedConnection();
+    const tokenInfo = mocks.getTokenInfo.getMockImplementation()!;
+    mocks.getTokenInfo.mockImplementationOnce(async () => {
+      seedConnection();
+      return tokenInfo();
+    });
+    await expect(getGoogleCancellationAccessToken(true)).rejects.toMatchObject({
+      code: "CANCELLATION_EMAIL_SETUP_FAILED",
+    });
+  });
   it.each([true, "true"])(
     "accepts explicit verified email %s from token info",
     async verified => {
