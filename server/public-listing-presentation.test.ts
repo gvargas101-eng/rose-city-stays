@@ -161,4 +161,34 @@ describe("public listing presentation", () => {
     expect(render(BookingPanel, { propertyId: "the-briar", propertyName: "The Briar", basePrice: null,
       rating: 4.9, reviewCount: 24, calendarDays: [], onBookNow: vi.fn(), onInquiry: vi.fn() })).toContain("(24 reviews)");
   });
+
+  it("shares a DB-backed card by public slug without nesting its button in the navigation link", () => {
+    const property = { ...staticProperties[0], id: 90001, slug: "synthetic-new-retreat" };
+    const html = render(PropertyCard, { property });
+    expect(html).toContain('href="/property/synthetic-new-retreat"');
+    expect(html).not.toContain("/property/90001");
+    expect(html).toContain(`aria-label="Share this listing: ${property.shortName}"`);
+    const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]).toContain("View Details");
+    expect(links[0]).not.toContain("Share this listing");
+    expect(links[0]).not.toContain("<button");
+  });
+
+  it("adds one share action for each live public card without hardcoding the catalog", () => {
+    mocks.properties = [listing(), listing({ id: 90002, slug: "another-future-home", shortName: "Future Home" })];
+    const html = render(Home);
+    expect(html.match(/aria-label="Share this listing:/g)).toHaveLength(2);
+    expect(html).toContain('href="/property/synthetic-new-retreat"');
+    expect(html).toContain('href="/property/another-future-home"');
+  });
+
+  it("offers sharing above the property gallery as well as on related listing cards", () => {
+    const html = render(PropertyDetail);
+    const shareIndex = html.indexOf('aria-label="Share this listing: Synthetic Retreat"');
+    expect(shareIndex).toBeGreaterThan(-1);
+    expect(shareIndex).toBeLessThan(html.indexOf('alt="Synthetic Retreat"'));
+    expect(html.match(/aria-label="Share this listing:/g)).toHaveLength(4);
+    expect(html).not.toContain("/property/90001");
+  });
 });
