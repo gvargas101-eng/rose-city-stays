@@ -1,3 +1,4 @@
+import TaxLineItems from "@/components/TaxLineItems";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -284,7 +285,7 @@ export default function AvailabilityCalendar({
               <div className="mt-3 space-y-1 text-xs text-muted-foreground" style={{ fontFamily: "var(--font-body)" }}>
                 <div className="flex justify-between gap-4"><span>Nightly stay</span><span>${estimate.nightlySubtotal.toFixed(2)}</span></div>
                 <div className="flex justify-between gap-4"><span>Cleaning fee</span><span>${estimate.cleaningFee.toFixed(2)}</span></div>
-                <div className="flex justify-between gap-4"><span>Occupancy tax</span><span>${estimate.taxAmount.toFixed(2)}</span></div>
+                <TaxLineItems snapshot={estimate.taxSnapshot} total={estimate.taxAmount} />
                 {estimate.customFeesTotal > 0 && <div className="flex justify-between gap-4"><span>Required fees</span><span>${estimate.customFeesTotal.toFixed(2)}</span></div>}
                 {estimate.extraGuestFee > 0 && <div className="flex justify-between gap-4"><span>Extra guests</span><span>${estimate.extraGuestFee.toFixed(2)}</span></div>}
               </div>

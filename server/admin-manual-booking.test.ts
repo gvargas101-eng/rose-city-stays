@@ -22,6 +22,30 @@ describe("admin manual booking creation", () => {
     expect(saved.totalAmount).toBe("545.50");
     expect(saved.status).toBe("active");
     expect(JSON.parse(saved.customLineItems)).toEqual([{ label: "Courtesy credit", amount: -75 }, { label: "Pet fee", amount: 50 }]);
+    expect(JSON.parse(saved.taxSnapshot)).toMatchObject({ source: "owner_override", total: 40.5 });
+  });
+  it("issues standard tax on discounted rent and positive lodging charges without reducing the base for credits", async () => {
+    await caller.createManualBookingLink({ ...base, taxMode: "standard", discountAmount: 45, extraGuestFee: 20, taxAmount: 90,
+      customLineItems: [{ label: "Lodging fee", amount: 50 }, { label: "Owner credit", amount: -75 }], totalAmount: 615 });
+    const saved = values.mock.calls[0][0];
+    expect(saved.totalAmount).toBe("615.00");
+    expect(JSON.parse(saved.taxSnapshot)).toMatchObject({ source: "calculated", total: 90,
+      components: [{ rate: 0.06, taxableBase: 600, amount: 36 }, { rate: 0.07, taxableBase: 600, amount: 42 }, { rate: 0.02, taxableBase: 600, amount: 12 }] });
+  });
+  it("rejects stale standard tax even when its overall amount is internally consistent", async () => {
+    await expect(caller.createManualBookingLink({ ...base, taxMode: "standard" })).rejects.toThrow("Standard lodging tax");
+    expect(insert).not.toHaveBeenCalled();
+  });
+  it("keeps custom tax and its required owner note truthful without assigning percentages", async () => {
+    await expect(caller.createManualBookingLink({ ...base, taxMode: "custom", taxNote: "  " })).rejects.toThrow("reason");
+    expect(insert).not.toHaveBeenCalled();
+    await caller.createManualBookingLink({ ...base, taxMode: "custom", taxNote: "Reviewed documented exception" });
+    expect(JSON.parse(values.mock.calls[0][0].taxSnapshot)).toMatchObject({ source: "owner_override", note: "Reviewed documented exception", total: 40.5,
+      components: [{ rate: null, taxableBase: null, amount: 40.5 }] });
+  });
+  it("never updates the legacy shared taxRate key", async () => {
+    await expect(caller.updateSetting({ key: "taxRate", value: "0.15" })).rejects.toThrow("read-only");
+    expect(insert).not.toHaveBeenCalled();
   });
   it("rejects totals that would charge differently in Stripe", async () => {
     await expect(caller.createManualBookingLink({ ...base, totalAmount: 100 })).rejects.toThrow("total does not match");

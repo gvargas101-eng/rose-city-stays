@@ -1,9 +1,12 @@
 import type { CalendarDay } from "./calendar-types";
 import type { StaySelection } from "./staySelection";
+import type { LodgingTaxSnapshot } from "@shared/lodgingTax";
+import { calculateCheckoutPreview, roundCurrency } from "./checkoutPricing";
 
 export interface CheckoutCustomFee {
   id: number;
   name: string;
+  description?: string | null;
   type: "flat" | "percent";
   amount: number;
 }
@@ -12,6 +15,7 @@ export interface StayEstimate {
   nightlySubtotal: number;
   cleaningFee: number;
   taxAmount: number;
+  taxSnapshot: LodgingTaxSnapshot;
   customFeesTotal: number;
   extraGuestFee: number;
   total: number;
@@ -19,59 +23,29 @@ export interface StayEstimate {
   extraGuestCount: number;
 }
 
-const roundCurrency = (amount: number) => Math.round(amount * 100) / 100;
-
-/**
- * Uses the same pricing order as checkout: nightly subtotal, cleaning fee,
- * occupancy tax on nightly charges, guest overage, and active custom fees.
- * Deposit holds, optional add-ons, and discounts are intentionally excluded.
- */
+/** Fixed owner-verified Tyler profile; legacy taxRate argument is accepted for callers only. */
 export function calculateStayEstimate({
-  selection,
-  cleaningFee,
-  taxRate,
-  customFees = [],
-  guestCount = 2,
-  includedGuestCount = 4,
-  extraGuestFeePerNight = 10,
+  selection, cleaningFee, customFees = [], guestCount = 2,
+  includedGuestCount = 4, extraGuestFeePerNight = 10,
 }: {
   selection: StaySelection;
   cleaningFee: number;
-  taxRate: number;
+  taxRate?: number;
   customFees?: CheckoutCustomFee[];
   guestCount?: number;
   includedGuestCount?: number;
   extraGuestFeePerNight?: number;
 }): StayEstimate {
   const nightlySubtotal = roundCurrency(selection.avgNightlyRate * selection.nights);
-  const taxAmount = roundCurrency(nightlySubtotal * taxRate);
-  const customFeesTotal = roundCurrency(customFees.reduce((total, fee) => {
-    const feeAmount = fee.type === "flat"
-      ? fee.amount
-      : (nightlySubtotal * fee.amount) / 100;
-    return total + feeAmount;
-  }, 0));
   const extraGuestCount = Math.max(0, guestCount - includedGuestCount);
   const extraGuestFee = roundCurrency(extraGuestCount * extraGuestFeePerNight * selection.nights);
-  const total = roundCurrency(nightlySubtotal + cleaningFee + taxAmount + customFeesTotal + extraGuestFee);
-
-  return {
-    nightlySubtotal,
-    cleaningFee,
-    taxAmount,
-    customFeesTotal,
-    extraGuestFee,
-    total,
-    guestCount,
-    extraGuestCount,
-  };
+  const quote = calculateCheckoutPreview({ nightlySubtotal, cleaningFee, extraGuestFee, customFees });
+  return { nightlySubtotal, cleaningFee, taxAmount: quote.taxAmount, taxSnapshot: quote.taxSnapshot,
+    customFeesTotal: quote.customFeesTotal, extraGuestFee, total: quote.total, guestCount, extraGuestCount };
 }
 
 /** Returns the lowest positive nightly rate among currently visible, bookable nights. */
 export function getBestValueNightlyRate(calendarDays: CalendarDay[]): number | null {
-  const rates = calendarDays
-    .filter((day) => day.isAvailable && day.price > 0)
-    .map((day) => day.price);
-
+  const rates = calendarDays.filter(day => day.isAvailable && day.price > 0).map(day => day.price);
   return rates.length > 0 ? Math.min(...rates) : null;
 }

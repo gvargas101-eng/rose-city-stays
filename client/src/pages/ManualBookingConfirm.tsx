@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import { ReservationTaxReference, getReservationTaxReference } from "@/components/TaxLineItems";
+import RecordedBookingCharges from "@/components/RecordedBookingCharges";
 
 function fmt(n: number | string) {
   return Number(n).toLocaleString("en-US", {
@@ -226,8 +228,15 @@ export default function ManualBookingConfirm() {
                   <span>Remaining balance</span>
                   <span>{fmt(data.balanceDue ?? 0)}</span>
                 </div>
+                <ReservationTaxReference {...getReservationTaxReference(data)} />
               </div>
             )}
+            {!data.existingReservation && <div className="border-t border-border pt-3 text-sm">
+              <RecordedBookingCharges nightlyRate={data.nightlyRate} nights={data.nights} cleaningFee={data.cleaningFee}
+                extraGuestFee={data.extraGuestFee} discountAmount={data.discountAmount} discountLabel={data.discountLabel}
+                customLineItems={data.customLineItems} taxSnapshot={data.taxSnapshot} taxAmount={data.taxAmount ?? 0} totalAmount={data.totalAmount} />
+              <p className="text-xs text-muted-foreground mt-2">Recorded taxes included in the total paid above.</p>
+            </div>}
 
             {/* Deposit hold notice */}
             {data.depositAmount > 0 && data.depositStatus === "authorized" ? (

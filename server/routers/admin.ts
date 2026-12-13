@@ -20,6 +20,7 @@ import { searchGuestProfiles } from "../guest-search";
 import { getCalendarReservationDetails } from "../calendar-reservation-details";
 import { assertNoCancellationOperation, withActiveBookingLock } from "../cancellation-guard";
 import { isPrivateGoogleMailSetting } from "../cancellation-google-email";
+import { calculateLodgingTax, createCustomTaxSnapshot } from "../../shared/lodgingTax";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2026-04-22.dahlia",
 });
@@ -211,6 +212,8 @@ export const adminRouter = router({
     .mutation(async ({ input }) => {
       if (isPrivateGoogleMailSetting(input.key.trim()))
         throw new TRPCError({ code: "BAD_REQUEST", message: "Private email authorization can only be managed through its connection controls." });
+      if (input.key.trim() === "taxRate")
+        throw new TRPCError({ code: "BAD_REQUEST", message: "The legacy tax-rate setting is read-only. New taxable lodging quotes use the recorded Texas and Tyler components; use an explicit owner tax override for exceptions." });
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await db
@@ -526,6 +529,8 @@ export const adminRouter = router({
         discountLabel: z.string().optional(),
         extraGuestFee: z.number().nonnegative().default(0),
         taxAmount: z.number().nonnegative().default(0),
+        taxMode: z.enum(["standard", "custom"]).optional(),
+        taxNote: z.string().trim().max(1000).optional(),
         totalAmount: z.number().positive(),
         bypassCameraDisclosure: z.boolean().default(false),
         bypassGuestCount: z.boolean().default(false),
@@ -547,12 +552,24 @@ export const adminRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
       let amounts;
+      let taxSnapshot;
       try {
+        if (input.taxMode === "custom" && !input.taxNote?.trim()) throw new Error("Add a reason for the custom owner tax amount.");
         amounts = validateManualBookingAmounts(input);
+        taxSnapshot = input.taxMode === "standard"
+          ? calculateLodgingTax({
+              nightlySubtotal: amounts.subtotal, discountAmount: input.discountAmount,
+              cleaningFee: input.cleaningFee, extraGuestFee: input.extraGuestFee,
+              lodgingFees: (input.customLineItems ?? []).filter(item => item.amount > 0).map(item => item.amount),
+            })
+          : createCustomTaxSnapshot(input.taxAmount, input.taxNote);
+        if (Math.round(taxSnapshot.total * 100) !== Math.round(input.taxAmount * 100)) {
+          throw new Error("Standard lodging tax does not match the itemized taxable charges. Refresh the quote before issuing this link.");
+        }
       } catch (error) {
         throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message });
       }
-      if (Math.abs(Math.round(input.totalAmount * 100) - Math.round(amounts.total * 100)) > 1) {
+      if (Math.abs(Math.round(input.totalAmount * 100) - Math.round(amounts.total * 100)) > (input.taxMode === "standard" ? 0 : 1)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "The total does not match the itemized charges, discounts, and credits. Review your pricing." });
       }
 
@@ -579,6 +596,7 @@ export const adminRouter = router({
         discountLabel: input.discountLabel ?? null,
         extraGuestFee: String(input.extraGuestFee),
         taxAmount: String(input.taxAmount),
+        taxSnapshot: JSON.stringify(taxSnapshot),
         totalAmount: amounts.total.toFixed(2),
         bypassCameraDisclosure: input.bypassCameraDisclosure ? 1 : 0,
         bypassGuestCount: input.bypassGuestCount ? 1 : 0,

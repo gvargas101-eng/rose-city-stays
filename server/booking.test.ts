@@ -5,6 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { calculateLodgingTax, createCustomTaxSnapshot } from "../shared/lodgingTax";
 
 // ── Mock Stripe ──────────────────────────────────────────────────────────────
 const mockCheckoutSessionCreate = vi.fn();
@@ -75,6 +76,7 @@ let mockBookingRow: Record<string, unknown> = {};
 let mockCleaningFee = "150.00";
 let mockPropertyActive = 1;
 let mockActiveCustomFees: Array<Record<string, unknown>> = [];
+let mockActiveUpsells: Array<Record<string, unknown>> = [];
 // mockSelectResult controls what .limit(1) returns; defaults to mockBookingRow.
 // For getCleaningFee (properties table) we return a property row with cleaningFee.
 const mockSelectLimit = vi.fn().mockImplementation(() => Promise.resolve([mockBookingRow]));
@@ -118,6 +120,9 @@ const mockSelectFrom = vi.fn().mockImplementation((table: unknown) => {
         limit: vi.fn().mockResolvedValue([{ value: "0.0900" }]),
       }),
     };
+  }
+  if (tableAny?.price) {
+    return { where: vi.fn().mockImplementation(() => Promise.resolve(mockActiveUpsells)) };
   }
   // custom_fees table (getActiveCustomFeeLines)
   return {
@@ -167,6 +172,7 @@ describe("bookingRouter.createCheckoutSession", () => {
     mockCleaningFee = "150.00";
     mockPropertyActive = 1;
     mockActiveCustomFees = [];
+    mockActiveUpsells = [];
   });
 
   it("rejects public checkout for a private house before availability, Stripe, or booking creation", async () => {
@@ -274,7 +280,7 @@ describe("bookingRouter.createCheckoutSession", () => {
     const sessionInput = mockCheckoutSessionCreate.mock.calls[0][0];
     expect(sessionInput.line_items.some((line: any) => line.price_data.product_data.name === "Extra guest fee")).toBe(false);
     expect(mockInsertValues).toHaveBeenCalledWith(
-      expect.objectContaining({ totalAmount: "588.18" })
+      expect.objectContaining({ totalAmount: "634.8", taxAmount: "82.8", taxRate: "0.15" })
     );
   });
 
@@ -342,6 +348,28 @@ describe("bookingRouter.createCheckoutSession", () => {
     const cleaningLine = mockCheckoutSessionCreate.mock.calls[0][0].line_items
       .find((line: any) => line.price_data.product_data.name === "Cleaning fee");
     expect(cleaningLine.price_data.unit_amount).toBe(12500);
+  });
+
+  it("taxes and snapshots rounded required fees, extra guests and occupancy upsells, excluding deposit holds", async () => {
+    mockCleaningFee = "100";
+    mockActiveCustomFees = [{ id: 1, name: "Required lodging fee", type: "percent", amount: "1.23", description: null }];
+    mockActiveUpsells = [{ id: 5, name: "Early check-in", price: "19.89" }];
+    mockCheckoutSessionCreate.mockResolvedValue({ id: "cs_components", url: "https://checkout.stripe.com/synthetic" });
+    const result = await callProcedure("createCheckoutSession", {
+      propertyId: "the-briar", propertyName: "The Briar", checkIn: "2027-01-01", checkOut: "2027-01-03",
+      nights: 2, nightlyRate: 100, guestCount: 5, guestName: "Synthetic Guest", guestEmail: "synthetic@example.test", selectedAddonIds: [5],
+    }, { req: { headers: { origin: "https://example.test" } } });
+    const saved = mockInsertValues.mock.calls[0][0];
+    const tax = JSON.parse(saved.taxSnapshot);
+    expect(tax.components.map((component: any) => [component.taxableBase, component.amount])).toEqual([[342.35, 20.54], [342.35, 23.96], [342.35, 6.85]]);
+    expect(tax.total).toBe(51.35);
+    expect(result.totalAmount).toBe(393.7);
+    expect(JSON.parse(saved.addonsSnapshot)).toEqual([{ name: "Extra guest fee", price: 20 }, { name: "Required lodging fee", price: 2.46 }, { name: "Early check-in", price: 19.89 }]);
+    const lines = mockCheckoutSessionCreate.mock.calls[0][0].line_items;
+    expect(lines.filter((line: any) => line.price_data.product_data.name.includes("occupancy tax"))).toHaveLength(3);
+    expect(lines.reduce((sum: number, line: any) => sum + line.price_data.unit_amount * line.quantity, 0)).toBe(39370);
+    expect(lines[0].price_data.product_data.name).toBe("The Briar — Lodging");
+    expect(mockPaymentIntentCreate).not.toHaveBeenCalled();
   });
 
   it("throws if property is not found in PROPERTY_TO_HOSTAWAY_ID map", async () => {
@@ -559,6 +587,39 @@ describe("bookingRouter.createManualBookingCheckout", () => {
     expect(sessionInput.customer_creation).toBe("always");
     expect(sessionInput.payment_intent_data.setup_future_usage).toBe("off_session");
     expect(sessionInput.metadata.manual_booking_token).toBe("manual-token");
+  });
+
+  it("labels old aggregate tax as recorded and unallocated without repricing", async () => {
+    mockCheckoutSessionCreate.mockResolvedValue({ id: "cs_old", url: "https://checkout.stripe.com/synthetic" });
+    await callProcedure("createManualBookingCheckout", { token: "manual-token", guestName: "Guest", guestEmail: "guest@example.com", origin: "https://example.test" });
+    const lines = mockCheckoutSessionCreate.mock.calls[0][0].line_items;
+    expect(lines.filter((line: any) => line.price_data.product_data.name.includes("tax"))).toEqual([
+      { quantity: 1, price_data: { currency: "usd", product_data: { name: "Occupancy tax (recorded total; unallocated)" }, unit_amount: 4050 } },
+    ]);
+    expect(lines.reduce((sum: number, line: any) => sum + line.price_data.unit_amount * line.quantity, 0)).toBe(61550);
+  });
+
+  it("uses issued component amounts exactly with a separate nightly discount and signed owner credit", async () => {
+    const snapshot = calculateLodgingTax({ nightlySubtotal: 450, discountAmount: 45, cleaningFee: 125, lodgingFees: [50] });
+    mockBookingRow = { ...mockBookingRow, taxSnapshot: JSON.stringify(snapshot), taxAmount: "87.00", totalAmount: "592.00", discountAmount: "45.00",
+      customLineItems: JSON.stringify([{ label: "Pet lodging fee", amount: 50 }, { label: "Courtesy credit", amount: -75 }]) };
+    mockCheckoutSessionCreate.mockResolvedValue({ id: "cs_components", url: "https://checkout.stripe.com/synthetic" });
+    await callProcedure("createManualBookingCheckout", { token: "manual-token", guestName: "Guest", guestEmail: "guest@example.com", origin: "https://example.test" });
+    const lines = mockCheckoutSessionCreate.mock.calls[0][0].line_items;
+    expect(lines.filter((line: any) => line.price_data.product_data.name.includes("occupancy tax")).map((line: any) => line.price_data.unit_amount)).toEqual([3480, 4060, 1160]);
+    expect(mockCouponCreate).toHaveBeenCalledWith(expect.objectContaining({ amount_off: 12000 }));
+    expect(lines.reduce((sum: number, line: any) => sum + line.price_data.unit_amount * line.quantity, 0) - 12000).toBe(59200);
+  });
+
+  it.each(["custom", "stale"])("shows %s recorded tax without recalculating the issued link", async mode => {
+    mockBookingRow.taxSnapshot = JSON.stringify(mode === "custom" ? createCustomTaxSnapshot(40.5, "Owner reviewed") : calculateLodgingTax({ nightlySubtotal: 100 }));
+    mockCheckoutSessionCreate.mockResolvedValue({ id: "cs_recorded", url: "https://checkout.stripe.com/synthetic" });
+    await callProcedure("createManualBookingCheckout", { token: "manual-token", guestName: "Guest", guestEmail: "guest@example.com", origin: "https://example.test" });
+    const lines = mockCheckoutSessionCreate.mock.calls[0][0].line_items;
+    expect(lines.filter((line: any) => /tax/i.test(line.price_data.product_data.name)).map((line: any) => [line.price_data.product_data.name, line.price_data.unit_amount])).toEqual([
+      [mode === "custom" ? "Occupancy tax — owner adjusted" : "Occupancy tax (recorded total; unallocated)", 4050],
+    ]);
+    expect(lines.reduce((sum: number, line: any) => sum + line.price_data.unit_amount * line.quantity, 0)).toBe(61550);
   });
 
   it("collects the exact net price with multiple credits, a nightly discount, and a custom charge", async () => {

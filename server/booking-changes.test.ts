@@ -33,6 +33,7 @@ vi.mock("./hostaway-booking", () => ({
 
 import { confirmBookingChangeCheckoutSession, createBookingChange, quoteBookingChange } from "./booking-changes";
 import { createAndCollectExtension } from "./booking-extensions";
+import { calculateLodgingTax } from "../shared/lodgingTax";
 
 const booking = {
   id: 19,
@@ -209,6 +210,40 @@ describe("cancellation serialization for stay-change ledgers", () => {
     });
     expect(await createAndCollectExtension({ bookingId: 19, newCheckOut: changeInput.newCheckOut, origin: changeInput.origin }))
       .toMatchObject({ paymentStatus: "payment_link_sent" });
+  });
+  it("blocks versioned changes before a payment link if Hostaway omits tax detail", async () => {
+    const { db, current, rows } = guardedDatabase();
+    Object.assign(current, { taxSnapshot: JSON.stringify(calculateLodgingTax({ nightlySubtotal: 100 })), taxAmount: "15" });
+    mockGetDb.mockResolvedValue(db);
+    await expect(createBookingChange(changeInput)).rejects.toThrow("explicit tax detail");
+    expect(rows.booking_changes).toEqual([]);
+    expect(providers.checkout).not.toHaveBeenCalled();
+    expect(providers.updateStay).not.toHaveBeenCalled();
+  });
+  it("blocks versioned extensions before PMS or card actions if either tax quote is missing", async () => {
+    const { db, current, rows } = guardedDatabase();
+    Object.assign(current, { taxSnapshot: JSON.stringify(calculateLodgingTax({ nightlySubtotal: 100 })), taxAmount: "15" });
+    mockGetDb.mockResolvedValue(db);
+    await expect(createAndCollectExtension({ bookingId: 19, newCheckOut: changeInput.newCheckOut, origin: changeInput.origin })).rejects.toThrow("explicit tax detail");
+    expect(rows.booking_extensions).toEqual([]);
+    expect(providers.updateExtension).not.toHaveBeenCalled();
+    expect(providers.createIntent).not.toHaveBeenCalled();
+    expect(providers.checkout).not.toHaveBeenCalled();
+  });
+  it("retains the original component evidence and applies only the verified extension tax delta", async () => {
+    const { db, current, rows } = guardedDatabase();
+    const original = JSON.stringify(calculateLodgingTax({ nightlySubtotal: 100 }));
+    Object.assign(current, { taxSnapshot: original, taxAmount: "15", addonsSnapshot: null });
+    mockGetDb.mockResolvedValue(db);
+    providers.quoteExtension.mockResolvedValue({ extensionAmount: 100, extendedTotal: 750,
+      currentComponents: [{ type: "tax", total: 9 }], extendedComponents: [{ type: "tax", total: 18 }] });
+    await createAndCollectExtension({ bookingId: 19, newCheckOut: changeInput.newCheckOut, origin: changeInput.origin });
+    expect(rows.booking_extensions[0].taxSnapshotBefore).toBe(original);
+    expect(JSON.parse(rows.booking_extensions[0].taxSnapshotAfter)).toMatchObject({ source: "provider", total: 24 });
+    expect(rows.bookings[0].taxAmount).toBe("24");
+    expect(rows.bookings[0].totalAmount).toBe("750");
+    expect(JSON.parse(rows.bookings[0].addonsSnapshot)[0]).toMatchObject({ price: 100 - (24 - 15) });
+    expect(providers.checkout.mock.calls[0][0].line_items).toHaveLength(1);
   });
   it.each(["change", "extension"])("blocks a %s if cancellation approval wins the lock after quoting", async kind => {
     const { db, rows, events } = guardedDatabase({ approved: true });

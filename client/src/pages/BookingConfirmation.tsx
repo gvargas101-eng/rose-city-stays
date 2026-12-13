@@ -23,6 +23,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { properties } from "@/lib/properties";
 import { trackGoogleAnalyticsEvent } from "@/lib/googleAnalytics";
+import RecordedBookingCharges from "@/components/RecordedBookingCharges";
 
 export default function BookingConfirmation() {
   const search = useSearch();
@@ -237,24 +238,10 @@ export default function BookingConfirmation() {
 
                 {/* Price breakdown */}
                 <div className="border-t border-border pt-4 space-y-2 text-sm">
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>
-                      ${Number(booking.nightlyRate).toFixed(0)} × {booking.nights} nights
-                    </span>
-                    <span>
-                      ${(Number(booking.nightlyRate) * booking.nights).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Cleaning fee</span>
-                    <span>${Number(booking.cleaningFee).toLocaleString()}</span>
-                  </div>
-                  {booking.taxAmount && Number(booking.taxAmount) > 0 && (
-                    <div className="flex justify-between text-muted-foreground">
-                      <span>Taxes</span>
-                      <span>${Number(booking.taxAmount).toFixed(2)}</span>
-                    </div>
-                  )}
+                  <RecordedBookingCharges subtotal={booking.subtotal} nightlyRate={booking.nightlyRate} nights={booking.nights}
+                    cleaningFee={booking.cleaningFee} discountAmount={booking.discountAmount} discountLabel={booking.discountLabel}
+                    addonsSnapshot={booking.addonsSnapshot} taxSnapshot={booking.taxSnapshot} taxAmount={booking.taxAmount ?? 0}
+                    totalAmount={booking.totalAmount} />
                   <div className="flex justify-between font-semibold text-foreground border-t border-border pt-2">
                     <span>Total paid</span>
                     <span>${Number(booking.totalAmount).toLocaleString()}</span>

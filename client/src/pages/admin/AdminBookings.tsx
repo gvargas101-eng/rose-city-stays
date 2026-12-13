@@ -8,6 +8,9 @@ import { Search, RefreshCw } from "lucide-react";
 import { properties } from "@/lib/properties";
 import { matchesSmsConsentFilter, type SmsConsentFilter } from "@/lib/bookingFilters";
 import { openGoogleMessagesWithCopiedText } from "@/lib/googleMessages";
+import TaxLineItems from "@/components/TaxLineItems";
+import RecordedBookingCharges from "@/components/RecordedBookingCharges";
+import { buildBookingTaxCsv } from "@shared/bookingTaxReport";
 
 const STATUS_OPTIONS = ["pending", "paid", "confirmed", "cancelled", "failed"] as const;
 type BookingStatus = typeof STATUS_OPTIONS[number];
@@ -240,6 +243,17 @@ export default function AdminBookings() {
     });
   };
 
+  const downloadTaxCsv = () => {
+    const url = URL.createObjectURL(new Blob([buildBookingTaxCsv(filtered)], { type: "text/csv;charset=utf-8;" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "rose-city-stays-booking-taxes.csv";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <AdminLayout>
       <div className="p-8">
@@ -286,6 +300,13 @@ export default function AdminBookings() {
         {/* ── DIRECT BOOKINGS TAB ── */}
         {tab === "direct" && (
           <>
+            <div className="mb-5 rounded-lg border border-border p-3 space-y-2">
+              <button type="button" onClick={downloadTaxCsv} disabled={!filtered.length}
+                className="text-xs px-3 py-2 rounded-lg border border-border text-foreground hover:bg-muted/50 disabled:opacity-50">
+                Download tax CSV — loaded filtered bookings ({filtered.length})
+              </button>
+              <p className="text-xs text-muted-foreground">Exports only the currently loaded booking records matching the list filters, not a complete month. Reservation-priced taxes only; not a tax-collected, remitted, or refund-adjusted filing report.</p>
+            </div>
             {/* Filter tabs */}
             <div className="flex gap-2 mb-5 flex-wrap">
               {/* Search input */}
@@ -463,58 +484,12 @@ export default function AdminBookings() {
                             <p className="text-xs text-muted-foreground mb-2 font-medium uppercase tracking-wide">Charge Breakdown</p>
                             <div className="bg-background border border-border rounded-lg overflow-hidden text-sm w-full max-w-sm">
                               <div className="divide-y divide-border">
-                                <div className="flex justify-between px-3 py-2">
-                                  <span className="text-muted-foreground">${parseFloat(b.nightlyRate).toFixed(2)} × {b.nights} night{b.nights !== 1 ? "s" : ""}</span>
-                                  <span className="text-foreground font-medium">${parseFloat(b.subtotal).toFixed(2)}</span>
+                                <div className="px-3 py-2">
+                                  <RecordedBookingCharges subtotal={b.subtotal} cleaningFee={b.cleaningFee}
+                                    discountAmount={b.discountCodeAmount} discountLabel={b.discountCodeLabel}
+                                    addonsSnapshot={b.addonsSnapshot} taxSnapshot={b.taxSnapshot} taxAmount={b.taxAmount}
+                                    totalAmount={b.totalAmount} />
                                 </div>
-                                {parseFloat(b.cleaningFee) > 0 && (
-                                  <div className="flex justify-between px-3 py-2">
-                                    <span className="text-muted-foreground">Cleaning fee</span>
-                                    <span className="text-foreground">${parseFloat(b.cleaningFee).toFixed(2)}</span>
-                                  </div>
-                                )}
-                                {parseFloat(b.taxAmount) > 0 && (
-                                  <div className="flex justify-between px-3 py-2">
-                                    <span className="text-muted-foreground">Tax ({(parseFloat(b.taxRate) * 100).toFixed(1)}%)</span>
-                                    <span className="text-foreground">${parseFloat(b.taxAmount).toFixed(2)}</span>
-                                  </div>
-                                )}
-                                {/* Add-ons: derive from total after reversing any applied discount. */}
-                               {(() => {
-                                 const discountAmount = b.discountCodeAmount ? parseFloat(b.discountCodeAmount) : 0;
-                                 const addonsTotal = parseFloat(b.totalAmount) - parseFloat(b.subtotal) - parseFloat(b.cleaningFee) - parseFloat(b.taxAmount) + discountAmount;
-                                  // Try to parse named add-ons from snapshot
-                                  let addonLines: { name: string; price: number }[] = [];
-                                  try {
-                                    if (b.addonsSnapshot) addonLines = JSON.parse(b.addonsSnapshot);
-                                  } catch { /* ignore */ }
-                                  if (addonLines.length > 0) {
-                                    return (
-                                      <>
-                                        {addonLines.map((a, i) => (
-                                          <div key={i} className="flex justify-between px-3 py-2">
-                                            <span className="text-muted-foreground">{a.name}</span>
-                                            <span className={Number(a.price) < 0 ? "text-green-700" : "text-foreground"}>{Number(a.price) < 0 ? `−$${Math.abs(Number(a.price)).toFixed(2)}` : `$${Number(a.price).toFixed(2)}`}</span>
-                                          </div>
-                                        ))}
-                                      </>
-                                    );
-                                  }
-                                  if (addonsTotal <= 0.01) return null;
-                                  // Fallback: no snapshot (older booking) — show generic total
-                                  return (
-                                    <div className="flex justify-between px-3 py-2">
-                                      <span className="text-muted-foreground">Add-ons</span>
-                                      <span className="text-foreground">${addonsTotal.toFixed(2)}</span>
-                                    </div>
-                                  );
-                                })()}
-                                {b.discountCodeLabel && b.discountCodeAmount && parseFloat(b.discountCodeAmount) > 0 && (
-                                  <div className="flex justify-between px-3 py-2 text-green-700">
-                                    <span className="font-medium">{b.discountCodeLabel}</span>
-                                    <span>−${parseFloat(b.discountCodeAmount).toFixed(2)}</span>
-                                  </div>
-                                )}
                                 <div className="flex justify-between px-3 py-2.5 bg-muted/30">
                                   <span className="font-semibold text-foreground">{b.bookingSource === "owner" ? "Reservation total" : "Total charged"}</span>
                                   <span className="font-semibold text-foreground">${parseFloat(b.totalAmount).toFixed(2)}</span>
@@ -973,6 +948,7 @@ export default function AdminBookings() {
 
                     {expandedLink === link.id && (
                       <div className="border-t border-border px-5 py-4 bg-muted/10">
+                        <TaxLineItems snapshot={link.taxSnapshot} total={link.taxAmount} className="mb-4 space-y-1 text-sm" />
                         {link.bookingStatus === "cancelled" && (
                           <p className="text-xs text-red-700 dark:text-red-400 mb-4">Reservation cancelled. Payment/link status is separate; no automatic refund or deposit release.</p>
                         )}

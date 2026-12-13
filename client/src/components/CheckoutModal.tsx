@@ -38,6 +38,8 @@ import { toast } from "sonner";
 import { AGREEMENT_ACKNOWLEDGMENT_TEXT } from "@/lib/rentalAgreement";
 import { trackGoogleAnalyticsEvent } from "@/lib/googleAnalytics";
 import { FUTURE_DIRECT_CANCELLATION_POLICY_TEXT } from "@shared/cancellationPolicy";
+import TaxLineItems from "@/components/TaxLineItems";
+import { calculateCheckoutPreview } from "@/lib/checkoutPricing";
 
 interface CustomFee {
   id: number;
@@ -99,9 +101,6 @@ export default function CheckoutModal(props: CheckoutModalProps) {
     guestCount,
     cleaningFee,
     subtotal,
-    taxAmount,
-    taxRate,
-    totalAmount,
     extraGuestCount = 0,
     extraGuestFee = 0,
     customFees = [],
@@ -141,16 +140,12 @@ export default function CheckoutModal(props: CheckoutModalProps) {
   const [idUpload, setIdUpload] = useState<IdUploadState>({ status: "idle" });
   const [idTouched, setIdTouched] = useState(false);
 
-  // Compute custom fee totals for display
-  const customFeeLines = customFees.map((f) => ({
-    ...f,
-    computed: f.type === "flat" ? f.amount : (subtotal * f.amount) / 100,
-  }));
-  const customFeesTotal = customFeeLines.reduce((s, f) => s + f.computed, 0);
   const selectedAddons = availableAddons.filter(a => selectedAddonIds.includes(a.id));
-  const upsellAddonsTotal = selectedAddons.reduce((s, a) => s + a.price, 0);
   const discountAmount = appliedDiscount?.discountAmount ?? 0;
-  const grandTotal = totalAmount + customFeesTotal + upsellAddonsTotal - discountAmount;
+  const preview = calculateCheckoutPreview({ nightlySubtotal: subtotal, cleaningFee, extraGuestFee,
+    customFees, addonPrices: selectedAddons.map(addon => addon.price), discountAmount });
+  const customFeeLines = preview.customFeeLines;
+  const grandTotal = preview.total;
 
   const toggleAddon = (id: number) => {
     setSelectedAddonIds(prev =>
@@ -186,8 +181,6 @@ export default function CheckoutModal(props: CheckoutModalProps) {
       setDiscountLoading(false);
     }
   };
-
-  const taxPct = Math.round(taxRate * 100);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -352,12 +345,7 @@ export default function CheckoutModal(props: CheckoutModalProps) {
                 ${cleaningFee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
-            <div className="flex justify-between text-muted-foreground">
-              <span>Hotel occupancy tax ({taxPct}%)</span>
-              <span>
-                ${taxAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-            </div>
+            <TaxLineItems snapshot={preview.taxSnapshot} total={preview.taxAmount} />
             {extraGuestFee > 0 && extraGuestCount > 0 && (
               <div className="flex justify-between text-muted-foreground">
                 <span>Extra guests ({extraGuestCount} × $10/night)</span>
@@ -398,6 +386,8 @@ export default function CheckoutModal(props: CheckoutModalProps) {
                 ${grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
+            <p className="text-xs text-muted-foreground">Taxes include net nightly rent, cleaning, extra guests and lodging-related fees/add-ons. Deposit holds are not taxed. Final prices are verified by the server.</p>
+            {nights >= 30 && <p className="text-xs text-amber-800">Staying 30 nights or more? Contact the owner for tax/exemption review. No exemption is applied automatically.</p>}
           </div>
         </div>
 

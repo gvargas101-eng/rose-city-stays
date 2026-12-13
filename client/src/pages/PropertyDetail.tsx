@@ -1,3 +1,5 @@
+import { TYLER_TAX_RATE } from "@shared/lodgingTax";
+import { calculateCheckoutPreview } from "@/lib/checkoutPricing";
 // Rose City Stays — Property Detail Page
 // Design: Rose City Luxe — full-width image gallery, booking sidebar
 
@@ -152,7 +154,7 @@ export default function PropertyDetail() {
   const { data: taxRateData } = trpc.settings.getTaxRate.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
   });
-  const liveTaxRate = taxRateData?.taxRate ?? 0.09;
+  const liveTaxRate = taxRateData?.taxRate ?? TYLER_TAX_RATE;
 
   const { data: activeFeesData } = trpc.settings.getActiveFees.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
@@ -200,7 +202,7 @@ export default function PropertyDetail() {
 
   // Keep the large calendar's estimate aligned with the checkout pricing model.
   // Add-ons and discounts are optional choices made later in checkout.
-  const calendarCleaningFee = Number(dbProperty?.cleaningFee ?? 125) || 125;
+  const calendarCleaningFee = Number(dbProperty?.cleaningFee ?? 125);
   const calendarEstimate = selectedStay
     ? calculateStayEstimate({
         selection: selectedStay,
@@ -782,15 +784,14 @@ export default function PropertyDetail() {
       {checkoutBooking && property && (() => {
         // The admin-managed DB value is the source of truth for every property.
         // Do not duplicate cleaning fees in client code, where they can become stale.
-        const cleaningFee = Number(dbProperty?.cleaningFee ?? 125) || 125;
+        const cleaningFee = Number(dbProperty?.cleaningFee ?? 125);
         const subtotal = Math.round(checkoutBooking.avgNightlyRate * checkoutBooking.nights * 100) / 100;
-        const taxAmount = Math.round(subtotal * liveTaxRate * 100) / 100;
         // Extra guest overage fee — must match server-side calculation in booking.ts
         const EXTRA_GUEST_FEE_PER_NIGHT = 10;
         const MAX_INCLUDED_GUESTS = 4;
         const extraGuests = Math.max(0, checkoutBooking.guestCount - MAX_INCLUDED_GUESTS);
         const overageFee = Math.round(extraGuests * EXTRA_GUEST_FEE_PER_NIGHT * checkoutBooking.nights * 100) / 100;
-        const totalAmount = Math.round((subtotal + cleaningFee + taxAmount + overageFee) * 100) / 100;
+        const preview = calculateCheckoutPreview({ nightlySubtotal: subtotal, cleaningFee, extraGuestFee: overageFee, customFees: activeFees });
         return (
           <CheckoutModal
             propertyId={propertySlug}
@@ -803,9 +804,9 @@ export default function PropertyDetail() {
             guestCount={checkoutBooking.guestCount}
             cleaningFee={cleaningFee}
             subtotal={subtotal}
-            taxAmount={taxAmount}
+            taxAmount={preview.taxAmount}
             taxRate={liveTaxRate}
-            totalAmount={totalAmount}
+            totalAmount={preview.total}
             extraGuestCount={extraGuests}
             extraGuestFee={overageFee}
             customFees={activeFees}

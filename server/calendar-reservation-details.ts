@@ -7,6 +7,7 @@ import { adminProcedure } from "./_core/trpc";
 import { getDb } from "./db";
 import { getAccessToken } from "./hostaway-auth";
 import { PROPERTY_TO_HOSTAWAY_ID } from "./hostaway";
+import { getLodgingTaxLines } from "../shared/lodgingTax";
 
 const inputSchema = z.object({
   reservationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -30,7 +31,8 @@ function addons(snapshot: string | null): { label: string; amount: number }[] {
     if (!Array.isArray(value)) return [];
     return value.slice(0, 50).flatMap(item => {
       const label = text(item?.name, 128);
-      const price = amount(item?.price);
+      // Owner credits are signed reservation adjustments, never received payments.
+      const price = typeof item?.price === "number" && Number.isFinite(item.price) ? item.price : null;
       return label && price !== null ? [{ label, amount: price }] : [];
     });
   } catch { return []; }
@@ -48,6 +50,7 @@ export async function readMatchingCalendarBooking(reservationId: number, propert
       guestEmail: bookings.guestEmail, guestPhone: bookings.guestPhone,
       status: bookings.status, bookingSource: bookings.bookingSource,
       subtotal: bookings.subtotal, cleaningFee: bookings.cleaningFee, taxAmount: bookings.taxAmount,
+      taxSnapshot: bookings.taxSnapshot,
       totalAmount: bookings.totalAmount, paidAmount: bookings.paidAmount,
       discountCodeLabel: bookings.discountCodeLabel, discountCodeAmount: bookings.discountCodeAmount,
       addonsSnapshot: bookings.addonsSnapshot,
@@ -64,7 +67,7 @@ export async function readMatchingCalendarBooking(reservationId: number, propert
     const items = [
       { label: "Accommodation", amount: amount(row.subtotal) },
       { label: "Cleaning fee", amount: amount(row.cleaningFee) },
-      { label: "Tax", amount: amount(row.taxAmount) },
+      ...getLodgingTaxLines(row.taxSnapshot, row.taxAmount).map(tax => ({ label: tax.label, amount: tax.amount })),
       ...addons(row.addonsSnapshot),
       ...(discount !== null && discount > 0 ? [{ label: text(row.discountCodeLabel, 128) ?? "Discount", amount: -discount }] : []),
     ].filter((item): item is { label: string; amount: number } => item.amount !== null);

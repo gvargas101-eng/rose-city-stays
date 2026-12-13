@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { ENV } from "./_core/env";
+import { calculateLodgingTax, createCustomTaxSnapshot } from "../shared/lodgingTax";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), token: vi.fn(), fetch: vi.fn() }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
 vi.mock("./hostaway-auth", () => ({ getAccessToken: mocks.token }));
@@ -84,6 +85,23 @@ describe("calendar reservation details: private read-only API", () => {
     expect(result.websiteBooking).toMatchObject({ id: 7, received: 0, balance: 1200.5, paymentState: "No payment recorded" });
     expect(result.websiteBooking?.items).toContainEqual({ label: "Returning guest", amount: -25 });
     expect(result.websiteBooking?.items).toContainEqual({ label: "Early arrival", amount: 35.5 });
+    expect(result.websiteBooking?.items).toContainEqual({ label: "Occupancy tax (recorded total; unallocated)", amount: 90 });
+  });
+  it("itemizes recorded components once and keeps signed credits separate from nightly discounts", async () => {
+    const snapshot = calculateLodgingTax({ nightlySubtotal: 1000, discountAmount: 25, cleaningFee: 100, lodgingFees: [35.5] });
+    const total = 1000 - 25 + 100 + 35.5 + snapshot.total - 50;
+    database([booking({ taxAmount: String(snapshot.total), taxSnapshot: JSON.stringify(snapshot), totalAmount: String(total),
+      addonsSnapshot: JSON.stringify([{ name: "Early arrival", price: 35.5 }, { name: "Courtesy credit", price: -50 }]) })]);
+    const items = (await caller().details(input)).websiteBooking!.items;
+    expect(items.filter(item => item.label.includes("occupancy tax"))).toHaveLength(3);
+    expect(items).toContainEqual({ label: "Courtesy credit", amount: -50 });
+    expect(Math.round(items.reduce((sum, item) => sum + item.amount, 0) * 100)).toBe(Math.round(total * 100));
+  });
+  it("does not recast a custom override or stale snapshot as verified state/local tax", async () => {
+    database([booking({ taxAmount: "12.34", taxSnapshot: JSON.stringify(createCustomTaxSnapshot(12.34, "Owner review")) })]);
+    expect((await caller().details(input)).websiteBooking!.items.filter(item => item.label.includes("tax"))).toEqual([{ label: "Occupancy tax — owner adjusted", amount: 12.34 }]);
+    database([booking({ taxSnapshot: JSON.stringify(calculateLodgingTax({ nightlySubtotal: 100 })) })]);
+    expect((await caller().details(input)).websiteBooking!.items.filter(item => item.label.includes("tax"))).toEqual([{ label: "Occupancy tax (recorded total; unallocated)", amount: 90 }]);
   });
   it.each([{ hostawayReservationId: "999" }, { propertyId: "alamo-house" }, { hostawayListingId: 329644 }])("never uses an unrelated website record %j", async change => {
     database([booking(change)]);

@@ -32,7 +32,7 @@ The Guest is responsible for ensuring all personal belongings are removed from t
     title: "4. Rental Fees and Payment",
     content: `The total rental fee consists of the nightly rate, a cleaning fee, applicable Texas state and local occupancy taxes, and any applicable extra guest fees, all as displayed at checkout. Payment is due in full at the time of booking. All payments are processed securely through Stripe.
 
-**Texas Hotel Occupancy Tax:** Pursuant to Texas Tax Code Chapter 156, short-term rentals of 30 days or fewer are subject to Texas state hotel occupancy tax (6%) and applicable Smith County and City of Tyler local hotel occupancy taxes. These taxes are included in the total displayed at checkout.
+**Texas Hotel Occupancy Tax:** New ordinary taxable stays at our properties inside Tyler city limits use Texas state hotel occupancy tax of 6%, Tyler city hotel occupancy tax of 7%, and Tyler additional hotel occupancy tax of 2%, for a combined 15%. The 9% local portion includes the additional 2%. Taxable lodging includes rent after a genuine nightly discount, cleaning, extra guests and lodging-related fees; refundable security-deposit holds are excluded. Recorded tax amounts on existing reservations and issued links are preserved. Stays of 30 nights or more and documented exemptions require owner review; no automatic exemption is applied. These taxes are itemized at checkout.
 
 All fees are non-negotiable. The Host reserves the right to charge the Guest's payment method on file for any additional fees incurred during the stay, including but not limited to damage, excessive cleaning, unauthorized late check-out, or violation of this Agreement.`,
   },

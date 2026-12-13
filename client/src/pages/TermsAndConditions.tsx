@@ -29,7 +29,7 @@ These Terms and Conditions apply to all visitors, guests, and users of the Rose 
     title: "3. Payment and Fees",
     content: `**Payment processing:** All payments are processed securely by Stripe. By providing your payment information, you authorize Rose City Stays to charge the total booking amount, including nightly rate, cleaning fee, applicable taxes, and any other fees disclosed at checkout.
 
-**Hotel Occupancy Tax:** Direct bookings through rosecitystays.com are subject to Texas Hotel Occupancy Tax (currently 9% — 6% state + local). This tax is included in the total shown at checkout.
+**Hotel Occupancy Tax:** New ordinary taxable direct stays at our properties inside Tyler city limits use a combined 15% hotel occupancy tax: Texas state 6%, Tyler city 7%, and Tyler additional 2%. The 9% local portion already includes the additional 2%; the total is not 17%. Tax applies to room rent after a genuine nightly discount, cleaning, extra guests and lodging-related fees, not refundable security-deposit holds. Recorded taxes on existing reservations and issued links are preserved. For stays of 30 nights or more or a documented exemption, contact the owner for review; no exemption is applied automatically.
 
 **Security deposit hold:** A $500 security deposit hold will be placed on your payment card at the time of booking. This is an authorization hold, not a charge. The hold will be released within 3–5 business days after checkout if no damages are reported. If damages are found, Rose City Stays reserves the right to capture all or part of the $500 hold.
 

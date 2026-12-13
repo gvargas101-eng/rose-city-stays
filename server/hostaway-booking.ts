@@ -120,7 +120,10 @@ export async function quoteHostawayExtension(input: ExtensionPriceInput) {
   ]);
   const extensionAmount = Math.round((extendedTotal.totalPrice - currentTotal.totalPrice) * 100) / 100;
   if (extensionAmount < 0) throw new Error("Hostaway returned a negative extension balance");
-  return { currentTotal: currentTotal.totalPrice, extendedTotal: extendedTotal.totalPrice, extensionAmount };
+  return {
+    currentTotal: currentTotal.totalPrice, extendedTotal: extendedTotal.totalPrice, extensionAmount,
+    currentComponents: currentTotal.components, extendedComponents: extendedTotal.components,
+  };
 }
 
 /** Updates only the supported reservation fields needed for a paid stay extension. */

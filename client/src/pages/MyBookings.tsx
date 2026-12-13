@@ -8,6 +8,7 @@ import Footer from "@/components/Footer";
 import { Link } from "wouter";
 import { CalendarDays, Users, MapPin, CheckCircle2, Clock, XCircle, Search } from "lucide-react";
 import { properties } from "@/lib/properties";
+import RecordedBookingCharges from "@/components/RecordedBookingCharges";
 
 function statusBadge(status: string) {
   const map: Record<string, { label: string; className: string }> = {
@@ -177,11 +178,12 @@ export default function MyBookings() {
                         <span>{booking.nights} night{booking.nights !== 1 ? "s" : ""}</span>
                       </div>
 
-                      <div className="mt-3 pt-3 border-t border-border flex items-center justify-between">
+                      <div className="mt-3 pt-3 border-t border-border flex flex-col sm:flex-row items-start justify-between gap-4">
                         <div className="text-xs text-muted-foreground space-y-0.5">
-                          <div>Nightly: ${Number(booking.nightlyRate).toFixed(0)}/night × {booking.nights}</div>
-                          {Number(booking.cleaningFee) > 0 && <div>Cleaning: ${Number(booking.cleaningFee).toFixed(0)}</div>}
-                          {Number(booking.taxAmount) > 0 && <div>Tax: ${Number(booking.taxAmount).toFixed(2)}</div>}
+                          <RecordedBookingCharges subtotal={booking.subtotal} nightlyRate={booking.nightlyRate} nights={booking.nights}
+                            cleaningFee={booking.cleaningFee} discountAmount={booking.discountAmount} discountLabel={booking.discountLabel}
+                            addonsSnapshot={booking.addonsSnapshot} taxSnapshot={booking.taxSnapshot} taxAmount={booking.taxAmount}
+                            totalAmount={booking.totalAmount} />
                         </div>
                         <div className="text-right">
                           <div className="text-base font-semibold text-foreground">${Number(booking.totalAmount).toFixed(2)}</div>

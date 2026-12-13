@@ -13,6 +13,7 @@ import {
 } from "./hostaway-booking";
 import { bookingChanges, bookings } from "../drizzle/schema";
 import { assertNoCancellationOperation, withActiveBookingLock } from "./cancellation-guard";
+import { createProviderTaxSnapshot, providerTaxTotal } from "./provider-tax-snapshot";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2026-04-22.dahlia" });
 const DAY_MS = 86_400_000;
@@ -115,6 +116,9 @@ async function quoteChange(
     guestCount: booking.guestCount,
   });
   const hostawayQuotedTotal = roundMoney(quote.totalPrice);
+  if (booking.taxSnapshot && providerTaxTotal(quote.components) === null) {
+    throw new Error("Hostaway did not return explicit tax detail. Review the tax in Hostaway before changing this reservation.");
+  }
   const normalizedAdjustment = roundMoney(priceAdjustment);
   const revisedTotal = roundMoney(hostawayQuotedTotal + normalizedAdjustment);
   if (revisedTotal < 0) throw new Error("The price adjustment cannot reduce the revised stay below $0.00");
@@ -200,6 +204,11 @@ async function finalizeChange(changeId: number, paymentIntentId: string | null) 
   const revisedTotal = roundMoney(quote.totalPrice + Number(change.priceAdjustment));
   if (revisedTotal < 0) throw new Error("The price adjustment cannot reduce the revised stay below $0.00");
   const breakdown = changeBreakdown(quote.components, quote.totalPrice, newNights);
+  if (booking.taxSnapshot && providerTaxTotal(quote.components) === null) {
+    throw new Error("Hostaway tax detail changed since the quote. Reconcile the tax before completing this change.");
+  }
+  const taxSnapshotAfter = createProviderTaxSnapshot(breakdown.taxAmount,
+    "Tax supplied by the Hostaway stay-change quote. No website tax was added to that total; the original component evidence is retained in the change ledger.");
   const isSameProperty = booking.propertyId === change.newPropertyId;
   let replacementReservationId: string | null = null;
   let originalCancelled = false;
@@ -278,6 +287,7 @@ async function finalizeChange(changeId: number, paymentIntentId: string | null) 
       cleaningFee: String(breakdown.cleaningFee),
       taxAmount: String(breakdown.taxAmount),
       taxRate: String(breakdown.taxRate),
+      taxSnapshot: JSON.stringify(taxSnapshotAfter),
       totalAmount: String(revisedTotal),
       addonsSnapshot: Number(change.priceAdjustment)
         ? JSON.stringify([{ name: change.adjustmentReason ? `Stay change adjustment — ${change.adjustmentReason}` : "Stay change adjustment", price: Number(change.priceAdjustment) }])
@@ -290,6 +300,8 @@ async function finalizeChange(changeId: number, paymentIntentId: string | null) 
       settlement,
       stripePaymentIntentId: paymentIntentId,
       failureReason: null,
+      taxSnapshotBefore: booking.taxSnapshot ?? null,
+      taxSnapshotAfter: JSON.stringify(taxSnapshotAfter),
     }).where(eq(bookingChanges.id, change.id));
 
     await notifyOwner({
@@ -391,6 +403,10 @@ export async function createBookingChange(params: {
       balanceDue: String(quote.balanceDue),
       refundAmount: String(quote.refundAmount),
       settlement: quote.refundAmount > 0 && params.settlementChoice === "credit" ? "credit_retained" : "none",
+      taxSnapshotBefore: booking.taxSnapshot ?? null,
+      taxSnapshotAfter: JSON.stringify(createProviderTaxSnapshot(
+        changeBreakdown(quote.components, quote.hostawayQuotedTotal, quote.newNights).taxAmount,
+        "Quoted Hostaway tax before settlement; no verified state/local allocation supplied.")),
     }).$returningId();
     return inserted[0].id;
   });

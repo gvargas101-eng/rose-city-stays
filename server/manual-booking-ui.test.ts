@@ -189,6 +189,7 @@ function validForm(overrides: Record<string, unknown> = {}) {
     propertySlug: "sample-house", checkIn: "2027-01-10", checkOut: "2027-01-12", guestCount: 2,
     nightlyRate: 100, cleaningFee: 0, discountAmount: 0, discountMode: "fixed", discountPercent: 0,
     discountLabel: "", extraGuestFee: 0, taxRate: 0, taxOverride: "",
+    taxNote: "Owner-documented zero-tax override for this synthetic reservation",
     bypassCameraDisclosure: false, bypassGuestCount: false, bypassTermsAcceptance: false,
     bypassIdUpload: false, bypassAvailabilityCheck: false, adminNotes: "", guestName: "Jane Ownerguest",
     guestEmail: "jane@example.com", guestPhone: "", expiryDays: 7, securityDepositOverride: "",
@@ -239,6 +240,33 @@ describe("manual booking owner UI", () => {
     expect(html).toContain("Availability Check (Override)");
     expect(html).not.toContain("I explicitly allow this unpaid balance");
     expect(mocks.createBooking).not.toHaveBeenCalled();
+  });
+  it("shows separate state and local tax on the authoritative fee-inclusive standard quote", () => {
+    validForm({ nightlyRate: 300, discountAmount: 60, cleaningFee: 100, extraGuestFee: 40,
+      customLineItems: [{ label: "Lodging service", kind: "charge", amount: 20 }], taxRate: 15, taxNote: "" });
+    const html = render();
+    expect(html).toContain("Texas state hotel occupancy tax (6%)");
+    expect(html).toContain("Tyler city hotel occupancy tax (7%)");
+    expect(html).toContain("Tyler additional hotel occupancy tax (2%)");
+    submit();
+    expect(mocks.createBooking).toHaveBeenCalledWith(expect.objectContaining({ taxMode: "standard", taxAmount: 105, totalAmount: 805 }));
+  });
+  it("requires a reason for a new custom zero-tax quote", () => {
+    validForm({ taxNote: "" });
+    render(); submit();
+    expect(mocks.createBooking).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/reason/i));
+  });
+  it("renders an older form draft without the new tax reason field", () => {
+    validForm({ taxNote: undefined });
+    expect(() => render()).not.toThrow();
+  });
+  it("keeps an invalid draft discount renderable but refuses to submit it", () => {
+    validForm({ discountAmount: 201, taxRate: 15 });
+    expect(() => render()).not.toThrow();
+    submit();
+    expect(mocks.createBooking).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/discount/i));
   });
   it("renders a canceled reservation alongside its paid payment link", () => {
     mocks.links.push({ id: 1, token: "sample-token", propertyName: "Sample house", status: "paid", bookingStatus: "cancelled", expiresAt: Date.now() + 86400000,

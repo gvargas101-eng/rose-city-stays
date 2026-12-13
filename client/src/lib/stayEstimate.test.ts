@@ -20,13 +20,18 @@ describe("calculateStayEstimate", () => {
         { id: 1, name: "Booking fee", type: "flat", amount: 20 },
         { id: 2, name: "Service fee", type: "percent", amount: 5 },
       ],
-    })).toEqual({
+    })).toMatchObject({
       nightlySubtotal: 300,
       cleaningFee: 125,
-      taxAmount: 27,
+      taxAmount: 75,
+      taxSnapshot: { source: "calculated", components: [
+        { rate: 0.06, taxableBase: 500, amount: 30 },
+        { rate: 0.07, taxableBase: 500, amount: 35 },
+        { rate: 0.02, taxableBase: 500, amount: 10 },
+      ] },
       customFeesTotal: 35,
       extraGuestFee: 40,
-      total: 527,
+      total: 575,
       guestCount: 6,
       extraGuestCount: 2,
     });
@@ -35,7 +40,7 @@ describe("calculateStayEstimate", () => {
   it("does not add an extra guest fee for four or fewer guests", () => {
     const estimate = calculateStayEstimate({ selection, cleaningFee: 125, taxRate: 0.09, guestCount: 4 });
     expect(estimate.extraGuestFee).toBe(0);
-    expect(estimate.total).toBe(452);
+    expect(estimate.total).toBe(488.75);
   });
 });
 

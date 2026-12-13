@@ -20,6 +20,7 @@ import { extensionsRouter } from "./routers/extensions";
 import { changesRouter } from "./routers/changes";
 import { ownerBookingsRouter } from "./routers/ownerBookings";
 import { cancellationsRouter } from "./routers/cancellations";
+import { calculateLodgingTax, TYLER_TAX_RATE } from "../shared/lodgingTax";
 
 export const appRouter = router({
   booking: bookingRouter,
@@ -135,13 +136,15 @@ export const appRouter = router({
   }),
 
   settings: router({
-    // Public: get the current tax rate for use in booking quote preview
+    // New quotes only. The database's old taxRate key remains untouched for legacy code.
     getTaxRate: publicProcedure.query(async () => {
-      const db0 = await getDb();
-      if (!db0) return { taxRate: 0.09 };
-      const [row] = await db0.select().from(siteSettings).where(eq(siteSettings.key, "taxRate")).limit(1);
-      const taxRate = row ? parseFloat(row.value) : 0.09;
-      return { taxRate };
+      const definition = calculateLodgingTax({ nightlySubtotal: 0 });
+      return {
+        taxRate: TYLER_TAX_RATE,
+        components: definition.components.map(({ code, label, rate }) => ({ code, label, rate })),
+        jurisdiction: definition.jurisdiction,
+        meaning: "New taxable lodging quotes: net nightly rent, cleaning, extra guests and lodging-related fees; excludes security-deposit holds. Existing reservations and issued links keep recorded tax. Exemptions require owner review.",
+      };
     }),
 
     // Public: get the current security deposit amount

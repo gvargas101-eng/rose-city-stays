@@ -97,18 +97,6 @@ export default function AdminSettings() {
 
   // ── Tax Rate ──────────────────────────────────────────────────────────────
   const { data: settings, isLoading: settingsLoading } = trpc.admin.getSettings.useQuery();
-  const updateSetting = trpc.admin.updateSetting.useMutation({
-    onSuccess: () => {
-      toast.success("Tax rate saved!");
-      utils.admin.getSettings.invalidate();
-      utils.settings.getTaxRate.invalidate();
-    },
-    onError: (e) => toast.error(e.message),
-  });
-
-  const [taxRateInput, setTaxRateInput] = useState<string>("");
-  const [taxDirty, setTaxDirty] = useState(false);
-
   // ── Security Deposit ──────────────────────────────────────────────────────
   const [depositInput, setDepositInput] = useState<string>("");
   const [depositDirty, setDepositDirty] = useState(false);
@@ -130,19 +118,6 @@ export default function AdminSettings() {
       return;
     }
     updateDepositSetting.mutate({ key: "securityDepositAmount", value: String(val) });
-  };
-
-  const dbTaxRate = settings?.taxRate ? parseFloat(settings.taxRate) : 0.09;
-  const displayedTaxRate = taxDirty ? taxRateInput : String(Math.round(dbTaxRate * 10000) / 100);
-
-  const handleTaxSave = () => {
-    const pct = parseFloat(taxRateInput);
-    if (isNaN(pct) || pct < 0 || pct > 100) {
-      toast.error("Enter a valid percentage between 0 and 100");
-      return;
-    }
-    updateSetting.mutate({ key: "taxRate", value: String(pct / 100) });
-    setTaxDirty(false);
   };
 
   // ── Custom Fees ───────────────────────────────────────────────────────────
@@ -222,44 +197,19 @@ export default function AdminSettings() {
               <h2 className="text-base font-semibold text-foreground">Hotel Occupancy Tax Rate</h2>
             </div>
             <p className="text-xs text-muted-foreground mb-4">
-              Applied to the nightly subtotal only (not the cleaning fee). Tyler, TX rate is currently 9%.
-              This rate is shown to guests in the booking quote and used to calculate the total charge.
+              All current properties are inside Tyler city limits (owner confirmed December 13, 2026).
+              New ordinary taxable stays use the fixed verified 15% profile below.
+              The 9% local portion already includes the additional 2%; the total is not 17%.
             </p>
-
-            {settingsLoading ? (
-              <div className="h-10 bg-muted animate-pulse rounded-md" />
-            ) : (
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <Label htmlFor="taxRate" className="text-sm mb-1.5 block">Tax Rate (%)</Label>
-                  <div className="relative">
-                    <Input
-                      id="taxRate"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.1"
-                      value={displayedTaxRate}
-                      onChange={(e) => { setTaxRateInput(e.target.value); setTaxDirty(true); }}
-                      className="pr-8"
-                      placeholder="9"
-                    />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">%</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Current stored rate: {Math.round(dbTaxRate * 10000) / 100}%
-                    {" "}(${(dbTaxRate * 100).toFixed(0)} on a $100/night stay)
-                  </p>
-                </div>
-                <Button
-                  onClick={handleTaxSave}
-                  disabled={!taxDirty || updateSetting.isPending}
-                  className="shrink-0"
-                >
-                  Save
-                </Button>
-              </div>
-            )}
+            <div className="rounded-lg bg-muted/40 p-4 space-y-2 text-sm" aria-label="Verified tax profile (read only)">
+              <div className="flex justify-between"><span>Texas state hotel occupancy tax</span><span>6%</span></div>
+              <div className="flex justify-between"><span>Tyler city hotel occupancy tax</span><span>7%</span></div>
+              <div className="flex justify-between"><span>Tyler additional hotel occupancy tax</span><span>2%</span></div>
+              <div className="flex justify-between font-semibold border-t border-border pt-2"><span>Combined</span><span>15%</span></div>
+            </div>
+            <p className="text-xs text-muted-foreground mt-3">Taxable lodging includes net nightly rent after a genuine nightly discount, cleaning, extra guests and lodging-related fees/add-ons. Payment credits do not automatically reduce the taxable base. Security-deposit holds are excluded.</p>
+            <p className="text-xs text-muted-foreground mt-2">Stays of 30 nights or more and documented exemptions require owner review. Custom owner tax overrides require a reason; no automatic exemption is applied.</p>
+            <p className="text-xs text-muted-foreground mt-2">Legacy stored tax setting (preserved, not used for new standard stays): {settingsLoading ? "Loading…" : settings?.taxRate != null ? `${Number((Number(settings.taxRate) * 100).toFixed(4))}%` : "Not recorded"}. Existing bookings and issued links keep their recorded taxes.</p>
           </section>
 
           {/* ── Security Deposit ── */}

@@ -208,6 +208,27 @@ describe("owner payment state and validation", () => {
       })
     ).toThrow("cent-accurate");
   });
+  it("keeps omitted tax fields absent so older request hashes remain stable", () => {
+    expect(Object.keys(input())).not.toContain("taxMode");
+    expect(Object.keys(input())).not.toContain("taxNote");
+  });
+  it("verifies standard tax on discounted nightly rent and positive lodging charges but not signed credits", () => {
+    const standard = { ...input(), taxMode: "standard" as const, discountAmount: 40, extraGuestFee: 20,
+      customLineItems: [{ label: "Pet lodging fee", amount: 50 }, { label: "Payment credit", amount: -75 }], taxAmount: 79.5, totalAmount: 534.5 };
+    const result = validateOwnerBooking(standard);
+    expect(result.taxSnapshot.source).toBe("calculated");
+    expect(result.taxSnapshot.components.map(tax => [tax.taxableBase, tax.amount])).toEqual([[530, 31.8], [530, 37.1], [530, 10.6]]);
+    expect(() => validateOwnerBooking({ ...standard, taxAmount: 68.25, totalAmount: 523.25 })).toThrow("Standard lodging tax");
+    expect(() => validateOwnerBooking({ ...standard, totalAmount: 500 })).toThrow("itemized");
+  });
+  it("preserves an explicit custom or old-client aggregate without inventing a component allocation", () => {
+    for (const taxMode of [undefined, "custom"] as const) {
+      const result = validateOwnerBooking({ ...input(), ...(taxMode ? { taxMode, taxNote: "Documented owner review" } : {}), taxAmount: 12.34, totalAmount: 512.34 });
+      expect(result.taxSnapshot).toMatchObject({ source: "owner_override", total: 12.34, components: [{ rate: null, taxableBase: null, amount: 12.34 }] });
+      if (taxMode) expect(result.taxSnapshot.note).toBe("Documented owner review");
+    }
+    expect(() => validateOwnerBooking({ ...input(), taxMode: "custom", taxNote: "  " })).toThrow("reason");
+  });
 });
 describe("actual owner reservation persistence", () => {
   beforeEach(() => {
@@ -272,6 +293,14 @@ describe("actual owner reservation persistence", () => {
     });
     expect(mocks.sync).toHaveBeenCalledWith(9);
     expect(rows[0].paidAmount).toBe("100.00");
+  });
+  it("persists the authoritative standard snapshot and passes only the same aggregate to the provider", async () => {
+    const { rows } = mockDb();
+    const result = await createOwnerBooking({ ...input(), taxMode: "standard", discountAmount: 40, taxAmount: 69, totalAmount: 529 }, "owner");
+    expect(rows[0]).toMatchObject({ taxAmount: "69.00", taxRate: "0.15", totalAmount: "529.00", discountCodeAmount: "40.00" });
+    expect(JSON.parse(rows[0].taxSnapshot)).toMatchObject({ source: "calculated", total: 69 });
+    expect(result.taxSnapshot).toBe(rows[0].taxSnapshot);
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ taxAmount: 69, totalPrice: 529 }));
   });
   it("preserves money actually received even if reservation creation becomes uncertain", async () => {
     const { rows, receipts } = mockDb();
@@ -500,6 +529,9 @@ describe("owner reservation balance-link repair", () => {
     expect(rows).toHaveLength(1);
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ bookingId: 7, hostawayReservationId: "123", totalAmount: "500.00" });
+    expect(links[0].taxAmount).toBe("0");
+    expect(links[0].taxSnapshot).toBeNull();
+    expect(JSON.parse(links[0].customLineItems)).toEqual([{ label: "Remaining reservation balance", amount: 500 }]);
     expect(receipts).toHaveLength(0);
     expect(mocks.create).toHaveBeenCalledOnce();
     expect(mocks.stripeSession).not.toHaveBeenCalled();

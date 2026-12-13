@@ -4,6 +4,8 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { getStayPriceSummary } from "@/lib/manualBookingPricing";
 import { parseCalendarBookingDraft } from "@/lib/calendarBooking";
+import { calculateManualBookingTax } from "@/lib/manualBookingTax";
+import TaxLineItems from "@/components/TaxLineItems";
 import { getManualBookingAmounts, getNightlyDiscount, validateManualBookingAmounts } from "@shared/manualBookingAmounts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -143,6 +145,7 @@ interface FormState {
   extraGuestFee: number;
   taxRate: number;
   taxOverride: string;
+  taxNote: string;
   bypassCameraDisclosure: boolean;
   bypassGuestCount: boolean;
   bypassTermsAcceptance: boolean;
@@ -174,8 +177,9 @@ const INITIAL_FORM: FormState = {
   discountPercent: 0,
   discountLabel: "",
   extraGuestFee: 0,
-  taxRate: 9,
+  taxRate: 15,
   taxOverride: "",
+  taxNote: "",
   bypassCameraDisclosure: false,
   bypassGuestCount: false,
   bypassTermsAcceptance: false,
@@ -418,8 +422,9 @@ export default function AdminManualBookings() {
   const signedLineItems = form.customLineItems.map(item => ({
     label: item.label.trim(), amount: item.kind === "credit" ? -Math.abs(item.amount) : Math.abs(item.amount),
   }));
-  const taxAmount = form.taxOverride !== "" ? Number(form.taxOverride)
-    : Math.round(Math.max(0, subtotal - discountAmount) * (form.taxRate / 100) * 100) / 100;
+  const { taxAmount, taxMode, taxSnapshot } = calculateManualBookingTax({ subtotal, discountAmount,
+    cleaningFee: form.cleaningFee, extraGuestFee: form.extraGuestFee, customLineItems: signedLineItems,
+    taxRate: form.taxRate, taxOverride: form.taxOverride, taxNote: form.taxNote });
   const pricingInput = { nightlyRate: form.nightlyRate, nights, cleaningFee: form.cleaningFee,
     extraGuestFee: form.extraGuestFee, discountAmount, taxAmount, customLineItems: signedLineItems };
   const total = getManualBookingAmounts(pricingInput).total;
@@ -537,6 +542,7 @@ export default function AdminManualBookings() {
     if (form.discountMode === "percent" && (form.discountPercent < 0 || form.discountPercent > 100)) {
       return toast.error("Percentage discount must be between 0% and 100%");
     }
+    if (taxMode === "custom" && !(form.taxNote ?? "").trim()) return toast.error("Enter a tax override reason or exemption documentation details (including for $0 tax)");
     try { validateManualBookingAmounts(pricingInput, { allowZero: mode === "booking" }); }
     catch (error) { return toast.error((error as Error).message); }
 
@@ -581,6 +587,8 @@ export default function AdminManualBookings() {
         : undefined,
       extraGuestFee: form.extraGuestFee,
       taxAmount,
+      taxMode,
+      taxNote: taxMode === "custom" ? (form.taxNote ?? "").trim() : undefined,
       totalAmount: total,
       bypassCameraDisclosure: form.bypassCameraDisclosure,
       bypassGuestCount: form.bypassGuestCount,
@@ -952,7 +960,14 @@ export default function AdminManualBookings() {
                     onChange={e => set("taxOverride", e.target.value)} placeholder="Leave blank to calculate from rate" />
                   <p className="text-[11px] text-muted-foreground mt-1">Owner override; credits do not automatically waive taxes.</p>
                 </div>
+                {taxMode === "custom" && <label className="sm:col-span-2 block text-xs font-medium text-muted-foreground">
+                  Tax override reason / exemption documentation *
+                  <Textarea value={form.taxNote ?? ""} onChange={e => set("taxNote", e.target.value)} required maxLength={1000}
+                    placeholder="Explain the custom rate/amount, including evidence for any $0 tax or exemption." className="mt-1.5" />
+                </label>}
               </div>
+              <p className="text-xs text-muted-foreground mt-3">Standard tax is Texas state 6% + Tyler city 7% + Tyler additional 2% = 15%, on net nightly rent, cleaning, extra guests and positive custom lodging charges. Custom payment credits do not reduce taxable lodging automatically. Unrelated/non-lodging items need an explicit custom tax override and reason; do not apply a blanket extra sales tax. Deposit holds are not taxed. The server verifies the final calculation.</p>
+              {nights >= 30 && <p className="text-xs text-amber-800 mt-2">30+ nights: review tax/exemption eligibility with supporting documentation. No automatic exemption is applied.</p>}
 
               <div className="mt-4 rounded-lg border border-primary/20 bg-primary/5 p-3">
                 <label className="block text-xs font-semibold text-foreground mb-2">Loyalty / Discount Code</label>
@@ -1015,12 +1030,7 @@ export default function AdminManualBookings() {
                       <span>−{fmt(discountAmount)}</span>
                     </div>
                   )}
-                  {taxAmount > 0 && (
-                    <div className="flex justify-between text-muted-foreground">
-                      <span>{form.taxOverride !== "" ? "Tax (custom amount)" : `Tax (${form.taxRate}%)`}</span>
-                      <span>{fmt(taxAmount)}</span>
-                    </div>
-                  )}
+                  <TaxLineItems snapshot={taxSnapshot} total={Number.isFinite(taxAmount) && taxAmount >= 0 ? taxAmount : 0} />
                   <div className="flex justify-between font-semibold text-foreground pt-1.5 border-t border-border">
                     <span>{mode === "booking" ? "Reservation total" : "Guest pays"}</span>
                     <span>{fmt(total)}</span>
@@ -1586,9 +1596,8 @@ export default function AdminManualBookings() {
                               <div className="font-medium">{fmt(link.extraGuestFee)}</div>
                             </div>
                           )}
-                          <div>
-                            <div className="text-xs text-muted-foreground">Tax</div>
-                            <div className="font-medium">{fmt(link.taxAmount)}</div>
+                          <div className="col-span-2 sm:col-span-4">
+                            <TaxLineItems snapshot={link.taxSnapshot} total={link.taxAmount} />
                           </div>
                           <div>
                             <div className="text-xs text-muted-foreground font-semibold">Total</div>

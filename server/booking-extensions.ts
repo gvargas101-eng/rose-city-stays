@@ -9,6 +9,7 @@ import {
 } from "./hostaway-booking";
 import { bookingExtensions, bookings } from "../drizzle/schema";
 import { withActiveBookingLock } from "./cancellation-guard";
+import { extensionTaxSnapshot } from "./provider-tax-snapshot";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2026-04-22.dahlia" });
 
@@ -60,10 +61,15 @@ export async function quoteExtension(bookingId: number, newCheckOut: number) {
     newCheckOut: asDateOnly(newCheckOut),
     guestCount: booking.guestCount,
   });
+  const taxSnapshotAfter = extensionTaxSnapshot({
+    taxSnapshot: booking.taxSnapshot, taxAmount: Number(booking.taxAmount),
+    currentComponents: quote.currentComponents, extendedComponents: quote.extendedComponents,
+  });
   return {
     booking,
     newCheckOut,
     additionalNights: daysBetween(booking.checkOut, newCheckOut),
+    taxSnapshotAfter,
     ...quote,
   };
 }
@@ -102,6 +108,21 @@ export async function createAndCollectExtension(params: { bookingId: number; new
   const { booking, extensionAmount, extendedTotal, additionalNights } = quote;
   const db = await getDb();
   if (!db) throw new Error("Database unavailable");
+  let revisedAddons = booking.addonsSnapshot;
+  if (quote.taxSnapshotAfter) {
+    let priorItems: Array<{ name: string; price: number }> = [];
+    if (booking.addonsSnapshot) {
+      try {
+        const parsed = JSON.parse(booking.addonsSnapshot);
+        if (!Array.isArray(parsed)) throw new Error("Invalid add-ons");
+        priorItems = parsed;
+      } catch {
+        throw new Error("The reservation's recorded charges need reconciliation before extending the stay.");
+      }
+    }
+    const beforeTax = Math.round((extensionAmount - quote.taxSnapshotAfter.total + Number(booking.taxAmount)) * 100) / 100;
+    revisedAddons = JSON.stringify([...priorItems, { name: `Stay extension through ${asDateOnly(params.newCheckOut)} (before occupancy tax)`, price: beforeTax }]);
+  }
 
   // The committed pending ledger prevents approval while PMS/payment work is
   // in flight; inserting under the canonical lock closes the pre-insert race.
@@ -129,6 +150,8 @@ export async function createAndCollectExtension(params: { bookingId: number; new
       additionalNights,
       amount: String(extensionAmount),
       hostawayNewTotal: String(extendedTotal),
+      taxSnapshotBefore: booking.taxSnapshot ?? null,
+      taxSnapshotAfter: quote.taxSnapshotAfter ? JSON.stringify(quote.taxSnapshotAfter) : null,
     }).$returningId();
     return inserted[0].id;
   });
@@ -149,6 +172,12 @@ export async function createAndCollectExtension(params: { bookingId: number; new
       checkOut: params.newCheckOut,
       nights: booking.nights + additionalNights,
       totalAmount: String(Math.round((Number(booking.totalAmount) + extensionAmount) * 100) / 100),
+      ...(quote.taxSnapshotAfter ? {
+        taxAmount: String(quote.taxSnapshotAfter.total),
+        taxRate: "0",
+        taxSnapshot: JSON.stringify(quote.taxSnapshotAfter),
+        addonsSnapshot: revisedAddons,
+      } : {}),
     }).where(eq(bookings.id, booking.id));
   } catch (error) {
     await db.update(bookingExtensions).set({ status: "failed", paymentError: String(error).slice(0, 1000) }).where(eq(bookingExtensions.id, extensionId));

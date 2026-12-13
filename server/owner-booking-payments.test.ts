@@ -4,6 +4,7 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 import type Stripe from "stripe";
 import { bookings } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
+import { calculateLodgingTax, createCustomTaxSnapshot } from "../shared/lodgingTax";
 
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
@@ -421,6 +422,8 @@ describe("owner reservation balance checkout", () => {
     expect(mocks.createSession).not.toHaveBeenCalled();
   });
   it("surfaces the reservation total and actual receipts without leaking internal notes", async () => {
+    owner().taxAmount = "90.00";
+    owner().taxSnapshot = JSON.stringify(calculateLodgingTax({ nightlySubtotal: 600 }));
     const result = await (
       bookingRouter.getManualBookingLink as any
     )._def.resolver({ input: { token: "owner-token" }, ctx: {} });
@@ -430,6 +433,12 @@ describe("owner reservation balance checkout", () => {
       amountPaid: 300,
       balanceDue: 600,
       securityDepositAmount: 0,
+      taxAmount: "0.00",
+      taxSnapshot: null,
+      reservationTaxAmount: "90.00",
+      reservationTaxSnapshot: owner().taxSnapshot,
+      originalTaxAmount: "90.00",
+      originalTaxSnapshot: owner().taxSnapshot,
     });
     expect(result.adminNotes).toBeUndefined();
     expect(result.ownerCreateError).toBeUndefined();
@@ -550,6 +559,8 @@ describe("owner Stripe receipt settlement", () => {
     expect(mocks.notify).toHaveBeenCalled();
   });
   it("returns payment-just-collected separately from the original reservation total", async () => {
+    owner().taxAmount = "90.00";
+    owner().taxSnapshot = JSON.stringify(calculateLodgingTax({ nightlySubtotal: 600 }));
     mocks.retrieveSession.mockResolvedValue(session());
     const result = await (
       bookingRouter.confirmManualBooking as any
@@ -564,6 +575,10 @@ describe("owner Stripe receipt settlement", () => {
       balanceDue: 0,
       totalAmount: "600.00",
       bookingStatus: "confirmed",
+      taxAmount: "0.00",
+      taxSnapshot: null,
+      reservationTaxAmount: "90.00",
+      reservationTaxSnapshot: owner().taxSnapshot,
     });
     expect(rows.bookings).toHaveLength(1);
     expect(mocks.createReservation).not.toHaveBeenCalled();
@@ -724,5 +739,83 @@ describe("owner Stripe receipt settlement", () => {
     });
     expect(result.success).toBe(true);
     expect(mocks.createReservation).not.toHaveBeenCalled();
+  });
+});
+
+describe("recorded tax fulfillment and safe guest pricing projections", () => {
+  it.each(["standard", "custom", "legacy"])("copies %s manual tax unchanged and persists bespoke nightly discounts and signed credits", async mode => {
+    const snapshot = mode === "standard"
+      ? JSON.stringify(calculateLodgingTax({ nightlySubtotal: 400, discountAmount: 40, cleaningFee: 100, lodgingFees: [50] }))
+      : mode === "custom" ? JSON.stringify(createCustomTaxSnapshot(12.34, "Reviewed owner adjustment")) : null;
+    const tax = mode === "standard" ? 76.5 : mode === "custom" ? 12.34 : 18;
+    const total = Math.round((400 - 40 + 100 + 50 - 25 + tax) * 100) / 100;
+    rows.bookings = [];
+    Object.assign(link(), {
+      bookingId: null, hostawayReservationId: null, nightlyRate: "200.00", nights: 2,
+      cleaningFee: "100.00", discountAmount: "40.00", discountCodeId: null, discountLabel: "Bespoke nightly discount",
+      taxAmount: String(tax), taxSnapshot: snapshot, totalAmount: String(total), securityDepositOverride: "0",
+      customLineItems: JSON.stringify([{ label: "Lodging charge", amount: 50 }, { label: "Courtesy credit", amount: -25 }]),
+    });
+    rows.booking_cancellation_policies = [];
+    mocks.createReservation.mockResolvedValue({ id: "NEW-MANUAL" });
+    await confirmManualCheckoutSession({ ...session(), amount_total: Math.round(total * 100), metadata: {
+      manual_booking_token: "owner-token", guest_name: "Synthetic Guest", guest_email: "guest@example.test",
+    } } as any);
+    const saved = rows.bookings[0];
+    expect(saved.taxSnapshot).toBe(snapshot);
+    expect(saved.taxRate).toBe(mode === "standard" ? "0.15" : "0");
+    expect(saved.taxAmount).toBe(String(tax));
+    expect(saved.totalAmount).toBe(String(total));
+    expect(saved.discountCodeAmount).toBe("40.00");
+    expect(saved.discountCodeId).toBeNull();
+    expect(JSON.parse(saved.addonsSnapshot)).toContainEqual({ name: "Courtesy credit", price: -25 });
+    expect(mocks.createReservation).toHaveBeenCalledWith(expect.objectContaining({ totalPrice: total }));
+    expect(mocks.legacyReceipt).toHaveBeenCalledWith(expect.objectContaining({ amount: total }));
+    expect(mocks.createIntent).not.toHaveBeenCalled();
+    const replay = await confirmManualCheckoutSession({ ...session(), metadata: { manual_booking_token: "owner-token" } } as any);
+    expect(replay.alreadyConfirmed).toBe(true);
+    expect(mocks.createReservation).toHaveBeenCalledOnce();
+    expect(rows.bookings).toHaveLength(1);
+  });
+  it("returns recorded direct booking itemizations without exposing new sensitive fields or repricing a pending legacy row", async () => {
+    Object.assign(owner(), {
+      bookingSource: "website", status: "pending", stripePaymentIntentId: "pi_old", stripeCheckoutSessionId: "cs_old",
+      subtotal: "600.00", cleaningFee: "100.00", taxAmount: "54.00", taxSnapshot: null,
+      totalAmount: "704.00", discountCodeAmount: "50.00", discountCodeLabel: "Saved discount",
+      guestIdUrl: "PRIVATE-ID", stripeCustomerId: "PRIVATE-CUSTOMER", ownerRequestHash: "PRIVATE-HASH", message: "PRIVATE-NOTES",
+    });
+    const result = await (bookingRouter.getByPaymentIntent as any)._def.resolver({ input: { paymentIntentId: "pi_old" }, ctx: {} });
+    expect(result).toMatchObject({ totalAmount: "704.00", subtotal: "600.00", taxAmount: "54.00", taxSnapshot: null, discountAmount: "50.00", discountLabel: "Saved discount", addonsSnapshot: owner().addonsSnapshot });
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE-|ownerRequestHash|guestIdUrl|stripeCustomerId/);
+    expect(inserts).toEqual([]);
+    expect(updates).toEqual([]);
+    expect(mocks.createReservation).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+  it("fulfills an already issued pending direct checkout using its exact legacy tax and total", async () => {
+    Object.assign(owner(), { bookingSource: "website", status: "pending", stripePaymentIntentId: "pi_pending",
+      taxAmount: "54.00", taxRate: "0.09", taxSnapshot: null, subtotal: "600.00", cleaningFee: "100.00", totalAmount: "754.00" });
+    mocks.retrieveIntent.mockResolvedValue({ id: "pi_pending", status: "succeeded" });
+    mocks.createReservation.mockResolvedValue({ id: "OLD-PRICED-STAY" });
+    await (bookingRouter.confirmBooking as any)._def.resolver({ input: { paymentIntentId: "pi_pending" }, ctx: {} });
+    expect(mocks.createReservation).toHaveBeenCalledWith(expect.objectContaining({ totalPrice: 754 }));
+    expect(mocks.legacyReceipt).toHaveBeenCalledWith(expect.objectContaining({ amount: 754 }));
+    expect(owner()).toMatchObject({ taxAmount: "54.00", taxRate: "0.09", taxSnapshot: null, totalAmount: "754.00" });
+    expect(updates.some(update => "taxAmount" in update.values || "taxSnapshot" in update.values || "totalAmount" in update.values)).toBe(false);
+  });
+  it("returns recorded components, discount and charged addons on saved bookings and session confirmation without leaking identifiers", async () => {
+    const snapshot = JSON.stringify(calculateLodgingTax({ nightlySubtotal: 600, discountAmount: 50, cleaningFee: 100 }));
+    Object.assign(owner(), { bookingSource: "website", status: "confirmed", subtotal: "600.00", cleaningFee: "100.00",
+      taxAmount: "97.50", taxSnapshot: snapshot, totalAmount: "747.50", discountCodeAmount: "50.00", discountCodeLabel: "Saved campaign",
+      guestIdUrl: "PRIVATE-ID", stripeCustomerId: "PRIVATE-CUSTOMER", ownerRequestHash: "PRIVATE-HASH", message: "PRIVATE-NOTES" });
+    mocks.retrieveSession.mockResolvedValue({ id: "cs_old", client_reference_id: "42", payment_status: "paid" });
+    const saved = await (bookingRouter.getByEmail as any)._def.resolver({ input: { email: "guest@example.com" }, ctx: {} });
+    const confirmed = await (bookingRouter.getByCheckoutSession as any)._def.resolver({ input: { sessionId: "cs_old" }, ctx: {} });
+    for (const result of [saved[0], confirmed]) {
+      expect(result).toMatchObject({ taxSnapshot: snapshot, taxAmount: "97.50", discountAmount: "50.00", discountLabel: "Saved campaign", addonsSnapshot: owner().addonsSnapshot });
+      expect(JSON.stringify(result)).not.toMatch(/PRIVATE-|ownerRequestHash|guestIdUrl|stripeCustomerId/);
+    }
+    expect(inserts).toEqual([]);
+    expect(updates).toEqual([]);
   });
 });

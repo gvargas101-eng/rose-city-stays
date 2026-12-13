@@ -42,11 +42,15 @@ describe("authoritative standard coupon checkout", () => {
   it("uses ID only as selector, ignores spoofed applied amount/label, normalizes email and discounts lodging only", async () => {
     await caller().createCheckoutSession({ ...standard, discountCode: "LOYAL", discountCodeId: 1, discountCodeAmount: 9999, discountCodeLabel: "FREE STAY" });
     expect(mocks.reserve).toHaveBeenCalledWith(expect.objectContaining({ code: "LOYAL", codeId: 1, guestEmail: "guest@example.com", nightlySubtotal: 200 }));
-    expect(mocks.stored).toMatchObject({ discountCodeId: 1, discountCodeLabel: "Actual owner label", discountCodeAmount: "20", totalAmount: "298", taxAmount: "18", cleaningFee: "100" });
+    expect(mocks.stored).toMatchObject({ discountCodeId: 1, discountCodeLabel: "Actual owner label", discountCodeAmount: "20", totalAmount: "322", taxAmount: "42", taxRate: "0.15", cleaningFee: "100" });
+    const snapshot = JSON.parse(mocks.stored.taxSnapshot);
+    expect(snapshot.source).toBe("calculated");
+    expect(snapshot.components.map((tax: any) => [tax.rate, tax.taxableBase, tax.amount])).toEqual([[0.06, 280, 16.8], [0.07, 280, 19.6], [0.02, 280, 5.6]]);
     const params = mocks.issue.mock.calls[0][2];
     expect(params.line_items[0]).toMatchObject({ quantity: 1, price_data: { unit_amount: 18000 } });
     expect(params.line_items[1].price_data.unit_amount).toBe(10000);
-    expect(params.line_items[2].price_data.unit_amount).toBe(1800);
+    expect(params.line_items.slice(2).map((line: any) => line.price_data.unit_amount)).toEqual([1680, 1960, 560]);
+    expect(params.line_items.reduce((sum: number, line: any) => sum + line.price_data.unit_amount * line.quantity, 0)).toBe(32200);
     expect(params.allow_promotion_codes).toBeUndefined(); expect(params.discounts).toBeUndefined();
   });
   it("rejects exhausted coupon before booking insert or Stripe", async () => {

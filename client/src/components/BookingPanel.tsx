@@ -13,6 +13,9 @@ import type { CalendarDay } from "@/lib/calendar-types";
 import type { StaySelection } from "@/lib/staySelection";
 import { calculateStayEstimate, type CheckoutCustomFee } from "@/lib/stayEstimate";
 import { trpc } from "@/lib/trpc";
+import TaxLineItems from "@/components/TaxLineItems";
+import { priceRequiredFees } from "@/lib/checkoutPricing";
+import { TYLER_TAX_RATE } from "@shared/lodgingTax";
 
 interface BookingPanelProps {
   propertyId: string;
@@ -68,7 +71,7 @@ export default function BookingPanel({
   reviewCount,
   calendarDays,
   cleaningFee,
-  taxRate = 0.09,
+  taxRate = TYLER_TAX_RATE,
   customFees = [],
   minStay = 1,
   minStayMap = {},
@@ -255,14 +258,11 @@ export default function BookingPanel({
             <span>Cleaning fee</span>
             <span>${estimate.cleaningFee.toLocaleString()}</span>
           </div>
-          <div className="flex justify-between text-foreground">
-            <span>Occupancy tax ({Math.round(taxRate * 100)}%)</span>
-            <span>${estimate.taxAmount.toLocaleString()}</span>
-          </div>
-          {customFees.map((fee) => (
+          <TaxLineItems snapshot={estimate.taxSnapshot} total={estimate.taxAmount} />
+          {priceRequiredFees(estimate.nightlySubtotal, customFees).map((fee) => (
             <div key={fee.id} className="flex justify-between text-foreground">
               <span>{fee.name}{fee.type === "percent" ? ` (${fee.amount}%)` : ""}</span>
-              <span>${(fee.type === "flat" ? fee.amount : (estimate.nightlySubtotal * fee.amount) / 100).toLocaleString()}</span>
+              <span>${fee.computed.toFixed(2)}</span>
             </div>
           ))}
           {estimate.customFeesTotal > 0 && customFees.length === 0 && (
@@ -275,6 +275,7 @@ export default function BookingPanel({
             <span>Estimated total</span>
             <span>${estimate.total.toLocaleString()}</span>
           </div>
+          {selection.nights >= 30 && <p className="text-xs text-muted-foreground">For stays of 30 nights or more, contact the owner for tax/exemption review. No automatic exemption.</p>}
         </div>
       )}
 

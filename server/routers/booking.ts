@@ -30,6 +30,7 @@ import { attachDiscountBooking, issueDiscountCheckout, normalizeDiscountEmail, r
 import { attachManualCancellationPolicy, captureNewCancellationPolicy, getStoredCancellationPolicy, markStoredCancellationPolicyAccepted } from "../booking-cancellation-policy";
 import { FUTURE_DIRECT_CANCELLATION_POLICY_TEXT } from "../../shared/cancellationPolicy";
 import { withActiveBookingLock } from "../cancellation-guard";
+import { calculateLodgingTax, getLodgingTaxLines, parseLodgingTaxSnapshot, TYLER_TAX_RATE } from "../../shared/lodgingTax";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: "2026-04-22.dahlia",
 });
@@ -57,6 +58,18 @@ function roundCurrency(amount: number): number {
   return Math.round(amount * 100) / 100;
 }
 
+/** Pricing evidence only; never add payment credentials, ID uploads or internal notes. */
+function recordedBookingItemization(booking: typeof bookings.$inferSelect) {
+  return {
+    subtotal: booking.subtotal,
+    taxAmount: booking.taxAmount,
+    taxSnapshot: booking.taxSnapshot ?? null,
+    discountAmount: booking.discountCodeAmount ?? "0",
+    discountLabel: booking.discountCodeLabel ?? null,
+    addonsSnapshot: booking.addonsSnapshot ?? null,
+  };
+}
+
 function normalizePaymentIntentId(
   paymentIntent: string | Stripe.PaymentIntent | null
 ): string | null {
@@ -78,19 +91,6 @@ function getBaseUrl(req: { headers: Record<string, unknown> | any }): string {
   }
 
   return "https://www.rosecitystays.com";
-}
-
-async function getTaxRate(): Promise<number> {
-  const db = await getDb();
-  if (!db) return 0.09;
-
-  const [setting] = await db
-    .select()
-    .from(siteSettings)
-    .where(eq(siteSettings.key, "taxRate"))
-    .limit(1);
-
-  return setting ? parseFloat(setting.value) : 0.09;
 }
 
 async function getCleaningFee(propertyId: string): Promise<number> {
@@ -398,6 +398,7 @@ async function confirmStoredBooking(params: {
       totalAmount: booking.totalAmount,
       cleaningFee: booking.cleaningFee,
       nightlyRate: booking.nightlyRate,
+      ...recordedBookingItemization(booking),
       stripePaymentIntentId: params.stripePaymentIntentId || booking.stripePaymentIntentId,
     },
   };
@@ -623,7 +624,8 @@ export async function confirmManualCheckoutSession(session: Stripe.Checkout.Sess
       subtotal: String(subtotal),
       cleaningFee: String(link.cleaningFee),
       taxAmount: String(link.taxAmount),
-      taxRate: "0",
+      taxSnapshot: link.taxSnapshot ?? null,
+      taxRate: parseLodgingTaxSnapshot(link.taxSnapshot, link.taxAmount)?.source === "calculated" ? String(TYLER_TAX_RATE) : "0",
       totalAmount: String(link.totalAmount),
       stripePaymentIntentId: paymentIntentId,
       stripeCheckoutSessionId: session.id,
@@ -631,8 +633,8 @@ export async function confirmManualCheckoutSession(session: Stripe.Checkout.Sess
       guestIdUrl,
       agreementAcceptedAt: link.bypassTermsAcceptance ? null : Date.now(),
       discountCodeId: link.discountCodeId ?? null,
-      discountCodeLabel: link.discountLabel ?? null,
-      discountCodeAmount: link.discountCodeId && Number(link.discountAmount) > 0 ? String(link.discountAmount) : null,
+      discountCodeLabel: link.discountLabel ?? (Number(link.discountAmount) > 0 ? "Owner nightly discount" : null),
+      discountCodeAmount: Number(link.discountAmount) > 0 ? String(link.discountAmount) : null,
       addonsSnapshot: JSON.stringify([
         ...(Number(link.extraGuestFee) > 0 ? [{ name: "Extra guest fee", price: Number(link.extraGuestFee) }] : []),
         ...(link.customLineItems ? (JSON.parse(link.customLineItems) as ManualAdjustmentItem[]).map(item => ({ name: item.label, price: item.amount })) : []),
@@ -777,7 +779,7 @@ export const bookingRouter = router({
 
       const subtotal = roundCurrency(input.nightlyRate * input.nights);
       const cleaningFee = await getCleaningFee(input.propertyId);
-      const taxRate = await getTaxRate();
+      const taxRate = TYLER_TAX_RATE;
       const activeCustomFeeLines = await getActiveCustomFeeLines(subtotal);
       const customFeesTotal = roundCurrency(
         activeCustomFeeLines.reduce((sum, fee) => sum + fee.amount, 0)
@@ -786,13 +788,17 @@ export const bookingRouter = router({
       const upsellAddonsTotal = roundCurrency(
         upsellAddonLines.reduce((sum, a) => sum + a.price, 0)
       );
-      const taxAmount = roundCurrency(subtotal * taxRate);
       if (!input.discountCode && (input.discountCodeId !== undefined || input.discountCodeAmount !== undefined || input.discountCodeLabel !== undefined)) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter the actual discount code; ID-only discounts and custom discounts are owner-only." });
       const selection = { code: input.discountCode, codeId: input.discountCodeId, guestEmail: input.guestEmail, propertyId: input.propertyId, nightlySubtotal: subtotal };
       if (input.discountCode) await reconcileDiscountClaims(stripe, selection);
       const discount = input.discountCode ? await reserveDiscount({ ...selection, checkoutKey: `website:${randomUUID()}` }) : null;
       // ID is only a selector. Amount, label, rules and remaining uses are all server-authoritative.
       const discountAmount = discount?.discountAmount ?? 0;
+      const taxSnapshot = calculateLodgingTax({
+        nightlySubtotal: subtotal, discountAmount, cleaningFee, extraGuestFee: overageFee,
+        lodgingFees: [...activeCustomFeeLines.map(fee => fee.amount), ...upsellAddonLines.map(addon => addon.price)],
+      });
+      const taxAmount = taxSnapshot.total;
       const totalAmount = roundCurrency(subtotal + cleaningFee + taxAmount + customFeesTotal + overageFee + upsellAddonsTotal - discountAmount);
 
       const db = await getDb();
@@ -817,15 +823,18 @@ export const bookingRouter = router({
           cleaningFee: String(cleaningFee),
           taxAmount: String(taxAmount),
           taxRate: String(taxRate),
+          taxSnapshot: JSON.stringify(taxSnapshot),
           totalAmount: String(totalAmount),
           status: "pending",
           message: input.message || null,
           guestIdUrl: input.guestIdUrl || null,
           agreementAcceptedAt: input.agreementAcceptedAt || null,
           smsConsentAt: input.smsConsentAt ?? null,
-          addonsSnapshot: upsellAddonLines.length > 0
-            ? JSON.stringify(upsellAddonLines.map(a => ({ name: a.name, price: a.price })))
-            : null,
+          addonsSnapshot: JSON.stringify([
+            ...(overageFee > 0 ? [{ name: "Extra guest fee", price: overageFee }] : []),
+            ...activeCustomFeeLines.map(fee => ({ name: fee.name, price: fee.amount })),
+            ...upsellAddonLines.map(a => ({ name: a.name, price: a.price })),
+          ]),
           discountCodeId: discount?.id ?? null,
           discountCodeLabel: discount?.label ?? null,
           discountCodeAmount: discountAmount > 0 ? String(discountAmount) : null,
@@ -899,16 +908,14 @@ export const bookingRouter = router({
             },
             quantity: 1,
           },
-          {
+          ...taxSnapshot.components.filter(component => component.amount > 0).map(component => ({
             price_data: {
-              currency: "usd",
-              product_data: {
-                name: `Hotel occupancy tax (${Math.round(taxRate * 100)}%)`,
-              },
-              unit_amount: dollarsToCents(taxAmount),
+              currency: "usd" as const,
+              product_data: { name: `${component.label} (${Math.round(component.rate! * 100)}%)` },
+              unit_amount: dollarsToCents(component.amount),
             },
             quantity: 1,
-          },
+          })),
           ...(overageFee > 0 ? [{
             price_data: {
               currency: "usd" as const,
@@ -954,6 +961,8 @@ export const bookingRouter = router({
         cleaningFee,
         taxAmount,
         taxRate,
+        taxSnapshot: JSON.stringify(taxSnapshot),
+        discountAmount,
         customFeesTotal,
         upsellAddonsTotal,
         totalAmount,
@@ -1018,7 +1027,7 @@ export const bookingRouter = router({
         totalAmount: b.totalAmount,
         cleaningFee: b.cleaningFee,
         nightlyRate: b.nightlyRate,
-        taxAmount: b.taxAmount,
+        ...recordedBookingItemization(b),
         status: b.status,
         hostawayReservationId: b.hostawayReservationId,
         createdAt: b.createdAt,
@@ -1052,7 +1061,7 @@ export const bookingRouter = router({
         totalAmount: booking.totalAmount,
         cleaningFee: booking.cleaningFee,
         nightlyRate: booking.nightlyRate,
-        taxAmount: booking.taxAmount,
+        ...recordedBookingItemization(booking),
         status: booking.status,
         hostawayReservationId: booking.hostawayReservationId,
       };
@@ -1144,7 +1153,7 @@ export const bookingRouter = router({
         totalAmount: booking.totalAmount,
         cleaningFee: booking.cleaningFee,
         nightlyRate: booking.nightlyRate,
-        taxAmount: booking.taxAmount,
+        ...recordedBookingItemization(booking),
         status: booking.status,
         hostawayReservationId: booking.hostawayReservationId,
         stripePaymentIntentId: booking.stripePaymentIntentId,
@@ -1204,6 +1213,7 @@ export const bookingRouter = router({
         discountLabel: link.discountLabel,
         extraGuestFee: link.extraGuestFee,
         taxAmount: link.taxAmount,
+        taxSnapshot: link.taxSnapshot ?? null,
         totalAmount: link.totalAmount,
         bypassCameraDisclosure: Boolean(link.bypassCameraDisclosure),
         bypassGuestCount: Boolean(link.bypassGuestCount),
@@ -1219,6 +1229,10 @@ export const bookingRouter = router({
         existingReservation: Boolean(ownerBalance),
         cancellationPolicyText: storedPolicy?.policyText ?? (ownerBalance ? null : (policyProperty?.cancellationPolicy || FUTURE_DIRECT_CANCELLATION_POLICY_TEXT)),
         originalReservationTotal: ownerBalance?.originalReservationTotal,
+        originalTaxSnapshot: ownerBalance ? linkedBooking!.taxSnapshot ?? null : undefined,
+        originalTaxAmount: ownerBalance ? linkedBooking!.taxAmount : undefined,
+        reservationTaxSnapshot: ownerBalance ? linkedBooking!.taxSnapshot ?? null : undefined,
+        reservationTaxAmount: ownerBalance ? linkedBooking!.taxAmount : undefined,
         amountPaid: ownerBalance?.amountPaid,
         balanceDue: ownerBalance?.balanceDue,
         customLineItems: link.customLineItems
@@ -1376,12 +1390,13 @@ export const bookingRouter = router({
           quantity: 1,
         });
       }
-      if (Number(link.taxAmount) > 0) {
+      // Recorded components only: issued links are never repriced using today's rates.
+      for (const tax of getLodgingTaxLines(link.taxSnapshot, link.taxAmount).filter(tax => tax.amount > 0)) {
         lineItems.push({
           price_data: {
             currency: "usd",
-            product_data: { name: "Taxes & fees" },
-            unit_amount: dollarsToCents(Number(link.taxAmount)),
+            product_data: { name: tax.label },
+            unit_amount: dollarsToCents(tax.amount),
           },
           quantity: 1,
         });
@@ -1488,6 +1503,10 @@ export const bookingRouter = router({
         alreadyConfirmed: result.alreadyConfirmed,
         existingReservation: Boolean(ownerBalance),
         originalReservationTotal: ownerBalance?.originalReservationTotal,
+        originalTaxSnapshot: ownerBalance ? booking!.taxSnapshot ?? null : undefined,
+        originalTaxAmount: ownerBalance ? booking!.taxAmount : undefined,
+        reservationTaxSnapshot: ownerBalance ? booking!.taxSnapshot ?? null : undefined,
+        reservationTaxAmount: ownerBalance ? booking!.taxAmount : undefined,
         amountPaid: ownerBalance?.amountPaid,
         balanceDue: ownerBalance?.balanceDue,
         bookingStatus,
@@ -1499,6 +1518,14 @@ export const bookingRouter = router({
         nights: link.nights,
         guestCount: link.guestCount,
         totalAmount: link.totalAmount,
+        nightlyRate: link.nightlyRate,
+        cleaningFee: link.cleaningFee,
+        extraGuestFee: link.extraGuestFee,
+        discountAmount: link.discountAmount,
+        discountLabel: link.discountLabel,
+        taxAmount: link.taxAmount,
+        taxSnapshot: link.taxSnapshot ?? null,
+        customLineItems: link.customLineItems ? JSON.parse(link.customLineItems) as ManualAdjustmentItem[] : [],
         hostawayReservationId: result.hostawayReservationId,
         depositAmount,
         depositStatus: result.depositStatus ?? booking?.depositHoldStatus ?? (depositAmount > 0 ? "pending" : "waived"),

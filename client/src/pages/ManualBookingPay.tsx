@@ -40,6 +40,7 @@ import {
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { trackGoogleAnalyticsEvent } from "@/lib/googleAnalytics";
+import TaxLineItems, { ReservationTaxReference, getReservationTaxReference } from "@/components/TaxLineItems";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -379,6 +380,7 @@ export default function ManualBookingPay() {
                   <span>Already received</span>
                   <span>{fmt(link.amountPaid ?? 0)}</span>
                 </div>
+                <ReservationTaxReference {...getReservationTaxReference(link)} />
                 <p className="text-xs text-muted-foreground">
                   Your reservation already exists. This payment settles its
                   outstanding balance and does not create another reservation.
@@ -393,6 +395,7 @@ export default function ManualBookingPay() {
                 <span>{fmt(Number(link.nightlyRate) * link.nights)}</span>
               </div>
             )}
+            {!link.existingReservation && <>
             {Number(link.cleaningFee) > 0 && (
               <div className="flex justify-between text-muted-foreground">
                 <span>Cleaning fee</span>
@@ -429,12 +432,8 @@ export default function ManualBookingPay() {
                 <span>−{fmt(link.discountAmount)}</span>
               </div>
             )}
-            {Number(link.taxAmount) > 0 && (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Taxes & fees</span>
-                <span>{fmt(link.taxAmount)}</span>
-              </div>
-            )}
+            <TaxLineItems snapshot={link.taxSnapshot} total={link.taxAmount} />
+            </>}
             <div className="flex justify-between font-semibold text-foreground text-base pt-2 border-t border-border">
               <span>
                 {link.existingReservation ? "Balance due now" : "Total"}

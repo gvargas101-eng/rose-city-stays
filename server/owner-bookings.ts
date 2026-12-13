@@ -24,6 +24,7 @@ import { syncOwnerReceiptToHostaway } from "./owner-booking-payments";
 import { buildCancellationPolicySnapshot } from "./booking-cancellation-policy";
 import { reconcileDiscountClaims, releaseDiscountClaim, reserveDiscount, settleOwnerDiscountClaim } from "./discount-claims";
 import { assertNoCancellationOperation } from "./cancellation-guard";
+import { calculateLodgingTax, createCustomTaxSnapshot, TYLER_TAX_RATE } from "../shared/lodgingTax";
 
 const money = z.number().finite().min(0).max(9999999.99);
 export const ownerBookingInput = z.object({
@@ -45,6 +46,9 @@ export const ownerBookingInput = z.object({
   discountLabel: z.string().max(128).optional(),
   extraGuestFee: money.default(0),
   taxAmount: money.default(0),
+  // No defaults: omitted fields must not change historical idempotency hashes.
+  taxMode: z.enum(["standard", "custom"]).optional(),
+  taxNote: z.string().trim().max(1000).optional(),
   totalAmount: money,
   customLineItems: z
     .array(
@@ -104,8 +108,20 @@ export function validateOwnerBooking(input: OwnerBookingInput) {
     });
   }
   let amounts;
+  let taxSnapshot;
   try {
+    if (input.taxMode === "custom" && !input.taxNote?.trim()) throw new Error("Add a reason for the custom owner tax amount.");
     amounts = validateManualBookingAmounts(input, { allowZero: true });
+    taxSnapshot = input.taxMode === "standard"
+      ? calculateLodgingTax({
+          nightlySubtotal: amounts.subtotal, discountAmount: input.discountAmount,
+          cleaningFee: input.cleaningFee, extraGuestFee: input.extraGuestFee,
+          lodgingFees: (input.customLineItems ?? []).filter(item => item.amount > 0).map(item => item.amount),
+        })
+      : createCustomTaxSnapshot(input.taxAmount, input.taxNote);
+    if (cent(taxSnapshot.total) !== cent(input.taxAmount)) {
+      throw new Error("Standard lodging tax does not match the itemized taxable charges. Refresh the quote before creating this reservation.");
+    }
   } catch (error) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -148,7 +164,7 @@ export function validateOwnerBooking(input: OwnerBookingInput) {
       message:
         "A website payment link requires at least $0.50 outstanding. Create this stay without a payment link.",
     });
-  return { ...amounts, ...summary };
+  return { ...amounts, ...summary, taxSnapshot };
 }
 
 function ownerResult(
@@ -172,6 +188,8 @@ function ownerResult(
     ),
     token,
     alreadyCreated,
+    taxAmount: booking.taxAmount,
+    taxSnapshot: booking.taxSnapshot ?? null,
     error: error ?? booking.ownerCreateError ?? undefined,
   };
 }
@@ -349,6 +367,8 @@ export async function createOwnerPaymentLink(
       discountAmount: "0",
       extraGuestFee: "0",
       taxAmount: "0",
+      // This is a balance instrument, not a second taxable stay quote.
+      taxSnapshot: null,
       totalAmount: balanceDue.toFixed(2),
       customLineItems: JSON.stringify([
         { label: "Remaining reservation balance", amount: balanceDue },
@@ -567,7 +587,8 @@ export async function createOwnerBooking(
         subtotal: amounts.subtotal.toFixed(2),
         cleaningFee: input.cleaningFee.toFixed(2),
         taxAmount: input.taxAmount.toFixed(2),
-        taxRate: "0",
+        taxRate: amounts.taxSnapshot.source === "calculated" ? String(TYLER_TAX_RATE) : "0",
+        taxSnapshot: JSON.stringify(amounts.taxSnapshot),
         totalAmount: amounts.totalAmount.toFixed(2),
         bookingSource: "owner",
         paidAmount: input.amountReceived.toFixed(2),

@@ -54,7 +54,7 @@ describe("Hostaway reservation extensions", () => {
       currentCheckOut: "2026-09-05",
       newCheckOut: "2026-09-08",
       guestCount: 4,
-    })).resolves.toEqual({ currentTotal: 600, extendedTotal: 900, extensionAmount: 300 });
+    })).resolves.toEqual({ currentTotal: 600, extendedTotal: 900, extensionAmount: 300, currentComponents: [], extendedComponents: [] });
   });
 
   it("updates Hostaway with the new checkout and quoted total without forcing overbooking", async () => {

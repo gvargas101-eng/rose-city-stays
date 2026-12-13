@@ -97,6 +97,7 @@ export const bookings = mysqlTable("bookings", {
   cleaningFee: decimal("cleaningFee", { precision: 10, scale: 2 }).notNull().default("0"),
   taxAmount: decimal("taxAmount", { precision: 10, scale: 2 }).notNull().default("0"),
   taxRate: decimal("taxRate", { precision: 5, scale: 4 }).notNull().default("0.0900"), // e.g. 0.0900 = 9%
+  taxSnapshot: text("taxSnapshot"), // Versioned tax evidence; null means historical aggregate/unallocated.
   totalAmount: decimal("totalAmount", { precision: 10, scale: 2 }).notNull(),
 
   // Owner-created reservations separate reservation confirmation from money received.
@@ -150,6 +151,8 @@ export const bookingExtensions = mysqlTable("booking_extensions", {
   additionalNights: int("additionalNights").notNull(),
   amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
   hostawayNewTotal: decimal("hostawayNewTotal", { precision: 10, scale: 2 }).notNull(),
+  taxSnapshotBefore: text("taxSnapshotBefore"),
+  taxSnapshotAfter: text("taxSnapshotAfter"),
   status: mysqlEnum("status", ["pending", "paid", "payment_link_sent", "failed", "cancelled"]).notNull().default("pending"),
   stripePaymentIntentId: varchar("stripePaymentIntentId", { length: 256 }),
   stripeCheckoutSessionId: varchar("stripeCheckoutSessionId", { length: 256 }),
@@ -188,6 +191,8 @@ export const bookingChanges = mysqlTable("booking_changes", {
   balanceDue: decimal("balanceDue", { precision: 10, scale: 2 }).notNull().default("0"),
   refundAmount: decimal("refundAmount", { precision: 10, scale: 2 }).notNull().default("0"),
 
+  taxSnapshotBefore: text("taxSnapshotBefore"),
+  taxSnapshotAfter: text("taxSnapshotAfter"),
   status: mysqlEnum("status", ["quoted", "payment_link_sent", "completed", "failed", "cancelled"]).notNull().default("quoted"),
   settlement: mysqlEnum("settlement", ["none", "paid", "refund_pending", "refunded", "credit_retained"]).notNull().default("none"),
   stripeCheckoutSessionId: varchar("stripeCheckoutSessionId", { length: 256 }),
@@ -330,6 +335,7 @@ export const manualBookingLinks = mysqlTable("manual_booking_links", {
   discountLabel: varchar("discountLabel", { length: 128 }),  // e.g. "Welcome Back 10%" — shown as named line item
   extraGuestFee: decimal("extraGuestFee", { precision: 10, scale: 2 }).notNull().default("0"),
   taxAmount: decimal("taxAmount", { precision: 10, scale: 2 }).notNull().default("0"),
+  taxSnapshot: text("taxSnapshot"), // Issued quote snapshot; copied unchanged when paid.
   totalAmount: decimal("totalAmount", { precision: 10, scale: 2 }).notNull(),
 
   // Per-hard-stop bypass flags (1 = bypassed by admin, guest skips that step)
