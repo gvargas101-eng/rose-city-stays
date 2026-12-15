@@ -6,7 +6,7 @@ The live active-property collection is authoritative. Public property pages use 
 
 ## Share this listing
 
-Deferred from the current release at the owner's explicit request on December 14, 2026. Publish the lodging-tax update without the sharing controls or sharing implementation; preserve the requirements below for a future reintroduction. The existing public listing navigation remains unchanged.
+Reinstated at the owner's explicit request on December 14, 2026 after the tax-only release was verified live. Restore and publish the sharing controls alongside the unchanged lodging-tax implementation. Do not roll back or reprice taxes or existing bookings.
 
 Every public property card and individual property page must provide a clearly labeled **Share this listing** action for that specific home. The control must work independently from the card's navigation link, with accessible keyboard operation and a mobile-friendly layout.
 
