@@ -38,7 +38,6 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { getPropertyById, properties as staticProperties, type Property } from "@/lib/properties";
 import PropertyCard from "@/components/PropertyCard";
-import ShareListingButton from "@/components/ShareListingButton";
 import PhotoLightbox from "@/components/PhotoLightbox";
 import AvailabilityCalendar from "@/components/AvailabilityCalendar";
 import ReviewsSection from "@/components/ReviewsSection";
@@ -342,18 +341,13 @@ export default function PropertyDetail() {
 
       {/* Back nav */}
       <div className="pt-20 lg:pt-24 pb-4 border-b border-border">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <Link href="/#properties">
             <button className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors py-2" style={{ fontFamily: "var(--font-body)" }}>
               <ChevronLeft className="w-4 h-4" />
               Back to all properties
             </button>
           </Link>
-          <ShareListingButton
-            slug={propertySlug}
-            name={property.shortName || property.name}
-            className="w-full sm:w-auto whitespace-normal"
-          />
         </div>
       </div>
 

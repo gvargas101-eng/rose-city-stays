@@ -6,6 +6,8 @@ The live active-property collection is authoritative. Public property pages use 
 
 ## Share this listing
 
+Deferred from the current release at the owner's explicit request on December 14, 2026. Publish the lodging-tax update without the sharing controls or sharing implementation; preserve the requirements below for a future reintroduction. The existing public listing navigation remains unchanged.
+
 Every public property card and individual property page must provide a clearly labeled **Share this listing** action for that specific home. The control must work independently from the card's navigation link, with accessible keyboard operation and a mobile-friendly layout.
 
 Use the device's native share sheet when supported. Otherwise copy the property's direct link and confirm only when copying succeeds. Dismissing native sharing must not unexpectedly copy anything. When automatic copying is blocked or unavailable, show the public link so it can be selected and copied manually.
