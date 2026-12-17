@@ -225,8 +225,8 @@ export default function CorporateStays() {
                 {[
                   ["Extended Stays", "Quotes for requested dates and duration"],
                   ["Properties", `${propertyCount} fully furnished ${propertyCount === 1 ? "home" : "homes"}`],
-                  ["Location", "Tyler, TX — near UT Health & Mother Frances"],
-                  ["Internet", "1 Gig fiber in every home"],
+                  ["Location", "Tyler, TX — compare each home's location"],
+                  ["Internet", "1 Gig internet connection in every home"],
                   ["Check-In", "Self check-in from listed check-in time"],
                   ["Response Time", "Within 24 hours of inquiry"],
                 ].map(([label, value]) => (
