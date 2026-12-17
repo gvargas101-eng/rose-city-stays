@@ -34,6 +34,7 @@ import { properties as staticProperties, type Property } from "@/lib/properties"
 import { getAllBlogArticles } from "@/lib/blog";
 import { inquirySubmissionErrorMessage, normalizeInquiryDraft } from "@/lib/inquiryForm";
 import { Link } from "wouter";
+import { trackGoogleAnalyticsEvent } from "@/lib/googleAnalytics";
 
 // Generated hero image
 const HERO_IMAGE = "https://d2xsxph8kpxj0f.cloudfront.net/310519663501101810/bn23yPpAqDW8FGGWUFqWsM/hollytree-golf-photo-01_29d8f2c8.jpg"; // 6127 Photo-3 wide-angle living room
@@ -209,6 +210,7 @@ export default function Home() {
 
   const submitInquiry = trpc.inquiry.submit.useMutation({
     onSuccess: () => {
+      trackGoogleAnalyticsEvent("generate_lead", { form_name: "homepage_inquiry" });
       toast.success("Message sent! We'll be in touch within 24 hours.", {
         description: "Thank you for your inquiry, " + contactForm.name + ".",
       });
@@ -511,12 +513,12 @@ export default function Home() {
               {
                 icon: <Percent className="w-6 h-6" />,
                 title: "No Platform Fees",
-                description: "Skip the 10–15% service fees charged by Airbnb and VRBO. Book direct and keep more money in your pocket.",
+                description: "Our direct booking site does not add a third-party platform booking fee. Compare the final totals for your dates and guest count.",
               },
               {
                 icon: <MessageCircle className="w-6 h-6" />,
                 title: "Direct Communication",
-                description: "Talk directly with your host — no middleman, no automated responses. Real answers, fast.",
+                description: "Contact your host directly with questions about your stay, arrival or booking.",
               },
               {
                 icon: <CalendarCheck className="w-6 h-6" />,
@@ -994,7 +996,7 @@ export default function Home() {
             <em className="italic">Stay Better.</em>
           </h2>
           <p className="text-base text-background/60 mb-10 leading-relaxed" style={{ fontFamily: "var(--font-body)", fontWeight: 300 }}>
-            Skip Airbnb and VRBO fees — guests who book directly with Rose City Stays save 10–15% and get direct access to our team before, during, and after their stay.
+            Book directly with Rose City Stays for direct access to our team before, during and after your stay. Compare the final quoted total, including fees and taxes, for the same dates and guest count.
           </p>
           <a href="#properties">
             <Button

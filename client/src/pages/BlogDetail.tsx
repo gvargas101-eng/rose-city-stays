@@ -1,4 +1,5 @@
 // Rose City Stays Blog Detail Page — reads from DB via tRPC
+import { useEffect } from "react";
 import { useRoute, Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,6 +9,13 @@ import { Calendar, Clock, User, ArrowLeft } from "lucide-react";
 import { Streamdown } from "streamdown";
 import { useSEO } from "@/hooks/useSEO";
 import { trpc } from "@/lib/trpc";
+import { generateArticleSchema, shortenSEOText } from "@/lib/seo";
+
+const publishedDateISO = (value: Date | string | null | undefined): string | undefined => {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+};
 
 export default function BlogDetail() {
   const [match, params] = useRoute("/blog/:slug");
@@ -17,12 +25,44 @@ export default function BlogDetail() {
     { enabled: !!params?.slug }
   );
 
-  useSEO({
-    title: article ? `${article.title} | Rose City Stays Blog` : "Blog | Rose City Stays",
-    description: article?.metaDescription || article?.excerpt || "",
-    ogImage: article?.featuredImage ?? undefined,
-    keywords: article ? (article.tags as string[]) : [],
-  });
+  // Never describe a previous route's cached article or an unpublished result.
+  const publishedArticle = match && !isLoading && !isError && article?.published === 1 && article.slug === params?.slug
+    ? article
+    : undefined;
+  const articlePath = `/blog/${publishedArticle?.slug ?? params?.slug ?? ""}`;
+  const articleSchema = publishedArticle
+    ? generateArticleSchema({
+        title: publishedArticle.title,
+        description: shortenSEOText(publishedArticle.excerpt || publishedArticle.metaDescription || "", 160),
+        image: publishedArticle.featuredImage,
+        author: publishedArticle.author,
+        datePublished: publishedDateISO(publishedArticle.publishedAt),
+        dateModified: publishedDateISO(publishedArticle.updatedAt),
+        url: `https://www.rosecitystays.com${articlePath}`,
+      })
+    : undefined;
+
+  useSEO(
+    {
+      title: publishedArticle
+        ? shortenSEOText(`${publishedArticle.title} | Rose City Stays Blog`, 60)
+        : isLoading ? "Blog | Rose City Stays" : "Article Not Found | Rose City Stays Blog",
+      description: publishedArticle
+        ? shortenSEOText(publishedArticle.metaDescription || publishedArticle.excerpt || "", 160)
+        : "Browse the Rose City Stays blog for Tyler, Texas travel and local guides.",
+      path: articlePath,
+      ogType: publishedArticle ? "article" : "website",
+      ogImage: publishedArticle?.featuredImage || null,
+      keywords: publishedArticle ? (publishedArticle.tags as string[]) : [],
+    },
+    articleSchema
+  );
+
+  // The shared hook injects supplied schemas but does not clear absent ones.
+  useEffect(() => {
+    if (!articleSchema) document.getElementById("rose-city-seo-schema")?.remove();
+    return () => document.getElementById("rose-city-seo-schema")?.remove();
+  }, [articleSchema]);
 
   if (!match) return null;
 

@@ -28,4 +28,18 @@ Persist the component labels, rates, taxable base, amounts and calculation prove
 
 Do not reprice existing bookings, issued payment links or historical charges. Existing aggregate tax must remain identifiable as an unallocated recorded amount. Hostaway-authoritative stay-change quotes must not receive a second tax calculation; invalidate obsolete component snapshots if the quote does not provide components. Do not collect tax again on imported platform bookings. Long-stay and documented exemptions require owner review rather than a blanket automatic 30-night exemption.
 
-Prepare and test the feature without real test bookings, guest emails, charges, refunds or deposit actions. The shared live tax-rate setting must remain unchanged while the old live application is running. The known Manus-managed hosting publication block must be reported accurately; a saved code checkpoint is not a live release.
+Prepare and test features without real test bookings, guest emails, charges, refunds or deposit actions. Report publication status accurately: a saved code checkpoint is not a live release.
+
+## Search visibility and booking-focused marketing
+
+Public homepage, property, blog and corporate/travel pages must contain meaningful public content and route-specific title, description, canonical, social metadata and truthful structured data in their initial HTML. They must not require JavaScript for this content or serve a special bot-only version. The existing interactive React UI and all booking, tax, deposit, cancellation, availability and sharing behavior remain intact.
+
+Use only active properties and published articles. Hidden listings, draft/internal article context, guests, IDs, payment tokens and authenticated data must not enter public HTML, discovery files or schemas. Unknown public pages and missing/hidden items return real 404 responses. Temporary catalog failures return 503 rather than falsely declaring a listing deleted. Private application flows remain usable and noindex.
+
+The public sitemap and optional AI-readable reference file must reflect the current active catalog and published articles, with canonical property-specific URLs and genuine update dates. Remove nonexistent sitemap aliases and redirect old public aliases to existing homepage sections. Maintain consistent crawler rules across engines while excluding private flows; robots is not a security boundary.
+
+Do not promise AI rankings, guaranteed citations, rich results, invented property coordinates/ratings, unverified walks/drive times, universal OTA price savings or automatic long-stay discounts. Contact details, naming, inventory, policies and photos must be consistent and accurate.
+
+Measure successful public inquiries as anonymous generate_lead events and successful property sharing as share events, without guest contact fields. Public page views omit token/email query strings and skip private admin/booking flows. Create a sourced 90-day SEO/AI-search marketing plan prioritizing local medical, university and sports/event audiences, existing corporate pages and repeat guests. Keyword priorities are directional until first-party search data establishes volume/performance.
+
+No paid ads, mass social posting, directory purchases or new schedules are launched as part of this implementation. Prepare outreach and campaign drafts for owner review; do not send them during this task.

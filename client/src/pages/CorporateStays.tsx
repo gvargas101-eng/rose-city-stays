@@ -10,12 +10,13 @@ import { Building2, Users, Calendar, Wifi, Shield, Clock, CheckCircle2, BedDoubl
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { properties as staticProperties } from "@/lib/properties";
+import { trackGoogleAnalyticsEvent } from "@/lib/googleAnalytics";
 
 const BENEFITS = [
   {
     icon: <Star className="w-5 h-5 text-primary" />,
-    title: "Monthly Rate Discounts",
-    desc: "Stays of 30+ nights qualify for significantly reduced nightly rates — typically 20–35% off standard pricing.",
+    title: "Extended-Stay Quotes",
+    desc: "Rates are quoted for your requested dates and duration. Review the final quote and booking terms before payment.",
   },
   {
     icon: <Wifi className="w-5 h-5 text-primary" />,
@@ -25,17 +26,17 @@ const BENEFITS = [
   {
     icon: <Shield className="w-5 h-5 text-primary" />,
     title: "Fully Furnished",
-    desc: "Move in with just your suitcase. All linens, kitchenware, and essentials are included — no lease or deposits.",
+    desc: "Furnished essentials help you settle in. Review each listing's amenities; booking terms and deposit requirements are shown before payment.",
   },
   {
     icon: <Clock className="w-5 h-5 text-primary" />,
-    title: "Flexible Check-In",
-    desc: "Self check-in with smart locks. Arrive on your schedule, 24/7, with no front desk required.",
+    title: "Self Check-In",
+    desc: "Self check-in begins at the time listed in your booking confirmation. Contact your host to request approval for an earlier arrival.",
   },
   {
     icon: <Building2 className="w-5 h-5 text-primary" />,
     title: "Ideal for Traveling Professionals",
-    desc: "Located near UT Health, Mother Frances Hospital, and Tyler's business district — perfect for medical staff and contractors.",
+    desc: "Choose from furnished homes in Tyler. Compare each property's location and amenities for your work or medical assignment.",
   },
   {
     icon: <Users className="w-5 h-5 text-primary" />,
@@ -60,7 +61,7 @@ export default function CorporateStays() {
   const propertyOptions = ["No preference — show me all options", ...publicProperties.map(p => p.shortName || p.name)];
   useSEO(
     {
-      title: "Corporate Housing & Extended Stays in Tyler, TX | Rose City Stays",
+      title: "Corporate & Extended Stays in Tyler, TX | Rose City Stays",
       description:
         "Fully furnished corporate rentals in Tyler, TX. WiFi, self check-in, flexible terms. Ideal for traveling nurses, executives & extended stays.",
       ogType: "website",
@@ -96,10 +97,11 @@ export default function CorporateStays() {
   const submitMutation = trpc.inquiry.submitCorporate.useMutation({
     onSuccess: () => {
       setSubmitted(true);
+      trackGoogleAnalyticsEvent("generate_lead", { form_name: "corporate_inquiry" });
       toast.success("Inquiry received! We'll be in touch within 24 hours.");
     },
     onError: () => {
-      toast.error("Something went wrong. Please email us directly at hello@rosecitystays.com");
+      toast.error("Something went wrong. Please email us directly at gustavo@rosecitystays.com");
     },
   });
 
@@ -156,10 +158,10 @@ export default function CorporateStays() {
             className="text-lg text-white/70 max-w-2xl mx-auto leading-relaxed"
             style={{ fontFamily: "var(--font-body)", fontWeight: 300 }}
           >
-            Premium furnished homes in Tyler, TX — ideal for traveling nurses, corporate teams, and anyone who needs more than a hotel room. Monthly rates, no lease, move-in ready.
+            Premium furnished homes in Tyler, TX — ideal for traveling nurses, corporate teams, and anyone who needs more than a hotel room. Quotes for your dates, move-in ready.
           </p>
           <div className="flex flex-wrap justify-center gap-6 mt-10 text-white/60 text-sm" style={{ fontFamily: "var(--font-body)" }}>
-            {[`${propertyCount} ${propertyCount === 1 ? "Property" : "Properties"}`, "4.9★ Average Rating", "Self Check-In 24/7", "Monthly Rate Discounts"].map(t => (
+            {[`${propertyCount} ${propertyCount === 1 ? "Property" : "Properties"}`, "Guest Reviews", "Self Check-In at Listed Time", "Extended-Stay Quotes"].map(t => (
               <div key={t} className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-primary" />
                 <span>{t}</span>
@@ -221,11 +223,11 @@ export default function CorporateStays() {
               </div>
               <div className="space-y-4 text-sm" style={{ fontFamily: "var(--font-body)" }}>
                 {[
-                  ["Minimum Stay", "30 nights for monthly rates"],
+                  ["Extended Stays", "Quotes for requested dates and duration"],
                   ["Properties", `${propertyCount} fully furnished ${propertyCount === 1 ? "home" : "homes"}`],
                   ["Location", "Tyler, TX — near UT Health & Mother Frances"],
                   ["Internet", "1 Gig fiber in every home"],
-                  ["Check-In", "Self check-in, 24/7 availability"],
+                  ["Check-In", "Self check-in from listed check-in time"],
                   ["Response Time", "Within 24 hours of inquiry"],
                 ].map(([label, value]) => (
                   <div key={label} className="flex justify-between items-start gap-4">
@@ -266,7 +268,7 @@ export default function CorporateStays() {
                 Thank you for reaching out. We'll review your request and get back to you within 24 hours with available options and monthly rates.
               </p>
               <p className="text-xs text-muted-foreground mt-6" style={{ fontFamily: "var(--font-body)" }}>
-                Questions? Email us at <a href="mailto:hello@rosecitystays.com" className="text-primary hover:underline">hello@rosecitystays.com</a>
+                Questions? Email us at <a href="mailto:gustavo@rosecitystays.com" className="text-primary hover:underline">gustavo@rosecitystays.com</a>
               </p>
             </div>
           ) : (

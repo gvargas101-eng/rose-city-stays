@@ -19,6 +19,7 @@ import { confirmManualCheckoutSession, confirmStripeCheckoutSession } from "../r
 import { confirmExtensionCheckoutSession } from "../booking-extensions";
 import { confirmBookingChangeCheckoutSession } from "../booking-changes";
 import { registerGoogleCancellationEmailRoutes } from "../cancellation-google-email";
+import { registerPublicDiscovery } from "../public-seo-http";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -200,6 +201,7 @@ async function startServer() {
       createContext,
     })
   );
+  registerPublicDiscovery(app);
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);

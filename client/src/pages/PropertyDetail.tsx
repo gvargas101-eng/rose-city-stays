@@ -125,6 +125,7 @@ export default function PropertyDetail() {
 
   const submitInquiry = trpc.inquiry.submit.useMutation({
     onSuccess: () => {
+      trackGoogleAnalyticsEvent("generate_lead", { form_name: "property_inquiry", item_id: propertySlug });
       toast.success("Inquiry sent!", {
         description: "We'll confirm availability and get back to you within 24 hours.",
       });

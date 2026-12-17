@@ -171,9 +171,9 @@ const events = [
 export default function TylerGuide() {
   useSEO(
     {
-      title: "Tyler, Texas Visitor Guide — Things to Do, Dining & Neighborhoods | Rose City Stays",
+      title: "Tyler, TX Visitor Guide: Things to Do | Rose City Stays",
       description:
-        "Explore Tyler, TX: best attractions, restaurants, neighborhoods & events in the Rose Capital of America. Short-term rentals near it all.",
+        "Explore Tyler, Texas attractions, dining, neighborhoods and events with the Rose City Stays visitor guide. Find a rental that suits your visit.",
       ogType: "article",
       path: "/tyler-guide",
       keywords: [

@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
+import { preparePublicHtml } from "../public-seo-http";
 
 export async function setupVite(app: Express, server: Server) {
   const serverOptions = {
@@ -39,7 +40,11 @@ export async function setupVite(app: Express, server: Server) {
         `src="/src/main.tsx?v=${nanoid()}"`
       );
       const page = await vite.transformIndexHtml(url, template);
-      res.status(200).set({ "Content-Type": "text/html" }).end(page);
+      const prepared = await preparePublicHtml(page, url);
+      if (prepared.redirect) return res.redirect(prepared.status, prepared.redirect);
+      if (prepared.private) res.set("X-Robots-Tag", "noindex, nofollow");
+      if (prepared.status === 503) res.set("Retry-After", "60");
+      res.status(prepared.status).set({ "Content-Type": "text/html", "Cache-Control": "no-store" }).end(prepared.html);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
       next(e);
@@ -58,10 +63,20 @@ export function serveStatic(app: Express) {
     );
   }
 
-  app.use(express.static(distPath));
+  app.use(express.static(distPath, { index: false }));
 
-  // fall through to index.html if the file doesn't exist
-  app.use("*", (_req, res) => {
-    res.sendFile(path.resolve(distPath, "index.html"));
+  // Public content is present for every visitor before JS, not a bot-only version.
+  // React's existing createRoot replaces this public initial view on startup.
+  app.use("*", async (req, res, next) => {
+    try {
+      const template = await fs.promises.readFile(path.resolve(distPath, "index.html"), "utf-8");
+      const prepared = await preparePublicHtml(template, req.originalUrl);
+      if (prepared.redirect) return res.redirect(prepared.status, prepared.redirect);
+      if (prepared.private) res.set("X-Robots-Tag", "noindex, nofollow");
+      if (prepared.status === 503) res.set("Retry-After", "60");
+      res.status(prepared.status).type("html").set("Cache-Control", "no-store").send(prepared.html);
+    } catch (error) {
+      next(error);
+    }
   });
 }

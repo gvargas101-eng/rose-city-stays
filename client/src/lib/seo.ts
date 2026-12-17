@@ -5,6 +5,20 @@ const SITE_URL = "https://www.rosecitystays.com";
 const SITE_NAME = "Rose City Stays";
 const DEFAULT_OG_IMAGE = "https://d2xsxph8kpxj0f.cloudfront.net/310519663501101810/bn23yPpAqDW8FGGWUFqWsM/hollytree-golf-photo-01_29d8f2c8.jpg";
 
+/** Normalize whitespace and shorten metadata at a word boundary when possible. */
+export const shortenSEOText = (text: string, maxLength: number): string => {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  const limit = Number.isFinite(maxLength) ? Math.max(0, Math.floor(maxLength)) : 0;
+  if (normalized.length <= limit) return normalized;
+  if (limit === 0) return "";
+  if (limit === 1) return "…";
+  // Reserve space for the ellipsis and avoid a dangling UTF-16 surrogate.
+  const candidate = normalized.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
+  const boundary = candidate.lastIndexOf(" ");
+  const shortened = boundary > 0 ? candidate.slice(0, boundary) : candidate;
+  return `${shortened.trimEnd()}…`;
+};
+
 export interface SEOConfig {
   title: string;
   description: string;
@@ -19,7 +33,7 @@ export interface SEOConfig {
 export const defaultSEO: SEOConfig = {
   title: "Rose City Stays | Luxury Short-Term Rentals in Tyler, TX",
   description:
-    "Discover luxury vacation rentals and corporate housing in Tyler, Texas. Perfect for medical professionals, tourists, and business travelers. Book direct and save on platform fees.",
+    "Explore vacation rentals and corporate housing in Tyler, Texas with Rose City Stays. Book directly with your host and compare final quoted totals.",
   ogImage: DEFAULT_OG_IMAGE,
   ogType: "website",
   keywords: [
@@ -35,14 +49,15 @@ export const defaultSEO: SEOConfig = {
 export const setSEOMeta = (config: SEOConfig) => {
   // Title
   document.title = config.title;
+  const description = shortenSEOText(config.description, 160);
 
   // Standard meta
-  setMetaTag("description", config.description);
+  setMetaTag("description", description);
   setMetaTag("keywords", config.keywords?.join(", ") || "");
 
   // Open Graph
   setMetaTag("og:title", config.title);
-  setMetaTag("og:description", config.description);
+  setMetaTag("og:description", description);
   setMetaTag("og:type", config.ogType || "website");
   setMetaTag("og:site_name", SITE_NAME);
   setMetaTag("og:locale", "en_US");
@@ -66,7 +81,7 @@ export const setSEOMeta = (config: SEOConfig) => {
   setMetaTag("twitter:card", config.twitterCard || "summary_large_image");
   setMetaTag("twitter:site", "@rosecitystays");
   setMetaTag("twitter:title", config.title);
-  setMetaTag("twitter:description", config.description);
+  setMetaTag("twitter:description", description);
   if (resolvedImage) setMetaTag("twitter:image", resolvedImage);
 
   // Canonical
@@ -76,7 +91,10 @@ export const setSEOMeta = (config: SEOConfig) => {
 };
 
 const setMetaTag = (name: string, content: string) => {
-  if (!content) return;
+  if (!content) {
+    document.querySelectorAll(`meta[name="${name}"], meta[property="${name}"]`).forEach((element) => element.remove());
+    return;
+  }
   let element = document.querySelector(`meta[name="${name}"], meta[property="${name}"]`);
   if (!element) {
     element = document.createElement("meta");
@@ -110,10 +128,10 @@ export const generateOrganizationSchema = (propertyCount?: number) => {
     "@id": `${SITE_URL}/#organization`,
     name: SITE_NAME,
     description:
-      `Rose City Stays offers luxury short-term and corporate vacation rentals in Tyler, Texas. ${propertyCount === undefined ? "Designer properties" : `${propertyCount} designer ${propertyCount === 1 ? "property" : "properties"}`}, 4.9-star rated, self check-in, 1 Gig WiFi.`,
+      `Rose City Stays offers luxury short-term and corporate vacation rentals in Tyler, Texas. ${propertyCount === undefined ? "Designer properties" : `${propertyCount} designer ${propertyCount === 1 ? "property" : "properties"}`} with self check-in.`,
     url: SITE_URL,
     telephone: "+19037144305",
-    email: "hello@rosecitystays.com",
+    email: "gustavo@rosecitystays.com",
     logo: {
       "@type": "ImageObject",
       url: "https://d2xsxph8kpxj0f.cloudfront.net/310519663501101810/bn23yPpAqDW8FGGWUFqWsM/favicon-rc-bMVLL25jFj5tvpw9ijWyzd.png",
@@ -123,13 +141,7 @@ export const generateOrganizationSchema = (propertyCount?: number) => {
       "@type": "PostalAddress",
       addressLocality: "Tyler",
       addressRegion: "TX",
-      postalCode: "75701",
       addressCountry: "US",
-    },
-    geo: {
-      "@type": "GeoCoordinates",
-      latitude: 32.3513,
-      longitude: -95.3011,
     },
     areaServed: {
       "@type": "City",
@@ -137,17 +149,9 @@ export const generateOrganizationSchema = (propertyCount?: number) => {
       sameAs: "https://en.wikipedia.org/wiki/Tyler,_Texas",
     },
     priceRange: "$$",
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: "4.9",
-      reviewCount: "200",
-      bestRating: "5",
-      worstRating: "1",
-    },
     sameAs: [
       "https://www.instagram.com/rosecitystays",
       "https://www.facebook.com/rosecitystays",
-      "https://www.airbnb.com/users/show/127000",
     ],
   };
 };
@@ -163,7 +167,7 @@ export const generateFAQSchema = (propertyCount?: number) => {
         name: "Why should I book directly with Rose City Stays instead of Airbnb or VRBO?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Booking directly saves you the 10–15% service fees charged by Airbnb and VRBO. You also get direct communication with your host, flexible arrangements for extended stays, and the same 4.9-star quality you'd find on any platform.",
+          text: "There is no third-party booking-platform fee on the Rose City Stays direct site. You communicate directly with your host. Compare final quoted totals for the same property, dates, guest count, taxes, fees, and cancellation terms; direct booking is not guaranteed to be cheaper than every platform quote.",
         },
       },
       {
@@ -171,7 +175,7 @@ export const generateFAQSchema = (propertyCount?: number) => {
         name: "Where are Rose City Stays properties located?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: `${propertyCount === undefined ? "Rose City Stays properties are" : `The ${propertyCount} Rose City Stays ${propertyCount === 1 ? "property is" : "properties are"}`} located in Tyler, Texas — the Rose Capital of America. Explore homes across Tyler, with options in Hollytree, East Tyler, and near the Hospital District and downtown dining.`,
+          text: `${propertyCount === undefined ? "Rose City Stays properties are" : `The ${propertyCount} Rose City Stays ${propertyCount === 1 ? "property is" : "properties are"}`} located in Tyler, Texas. Review each listing's location and amenities to choose a home that suits your visit.`,
         },
       },
       {
@@ -179,7 +183,7 @@ export const generateFAQSchema = (propertyCount?: number) => {
         name: "Does Rose City Stays offer corporate or extended-stay housing?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Yes. Rose City Stays specializes in corporate housing and extended stays for traveling nurses, medical professionals, and business travelers. All properties include 1 Gig WiFi, full kitchens, and flexible check-in.",
+          text: "Yes. Rose City Stays offers corporate housing and extended stays for traveling nurses, medical professionals, and business travelers. Review each listing's amenities, availability, check-in time, and final quote before booking.",
         },
       },
       {
@@ -187,7 +191,7 @@ export const generateFAQSchema = (propertyCount?: number) => {
         name: "What is the check-in process at Rose City Stays?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "All Rose City Stays properties offer self check-in available 24 hours a day, 7 days a week. You'll receive access instructions before your arrival.",
+          text: "Self check-in starts at the check-in time stated in your listing and booking confirmation. You'll receive access instructions before arrival. For an earlier arrival, contact your host to request approval; early check-in is not guaranteed.",
         },
       },
       {
@@ -303,9 +307,9 @@ export const generateBreadcrumbSchema = (
 export const generateArticleSchema = (article: {
   title: string;
   description: string;
-  image: string;
+  image?: string | null;
   author: string;
-  datePublished: string;
+  datePublished?: string;
   dateModified?: string;
   url: string;
 }) => {
@@ -314,11 +318,11 @@ export const generateArticleSchema = (article: {
     "@type": "BlogPosting",
     headline: article.title,
     description: article.description,
-    image: article.image,
+    ...(article.image ? { image: article.image } : {}),
     author: {
-      "@type": "Organization",
+      "@type": article.author === SITE_NAME ? "Organization" : "Person",
       name: article.author,
-      url: SITE_URL,
+      ...(article.author === SITE_NAME ? { url: SITE_URL } : {}),
     },
     publisher: {
       "@type": "Organization",
@@ -328,8 +332,8 @@ export const generateArticleSchema = (article: {
         url: "https://d2xsxph8kpxj0f.cloudfront.net/310519663501101810/bn23yPpAqDW8FGGWUFqWsM/favicon-rc-bMVLL25jFj5tvpw9ijWyzd.png",
       },
     },
-    datePublished: article.datePublished,
-    dateModified: article.dateModified || article.datePublished,
+    ...(article.datePublished ? { datePublished: article.datePublished } : {}),
+    ...(article.dateModified ? { dateModified: article.dateModified } : {}),
     url: article.url,
     mainEntityOfPage: {
       "@type": "WebPage",

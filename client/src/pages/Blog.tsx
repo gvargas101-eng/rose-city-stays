@@ -19,6 +19,7 @@ export default function Blog() {
     title: "Blog | Rose City Stays - Tyler, TX Travel & Living Guide",
     description:
       "Discover Tyler, Texas through our blog. Read about local attractions, healthcare opportunities, events, and tips for visiting or relocating to the Rose City.",
+    path: "/blog",
     keywords: ["Tyler TX blog", "Rose City guide", "Tyler attractions", "Tyler events", "East Texas travel"],
   });
 

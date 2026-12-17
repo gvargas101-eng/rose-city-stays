@@ -8,6 +8,7 @@
  * Title:       ≤ 60 characters
  * Description: 50–160 characters
  * Keywords:    3–8 focused terms
+ * Location copy stays neutral until specific proximity claims are verified.
  */
 
 export interface PropertySEOMeta {
@@ -33,12 +34,12 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
 
   // ── 1. The Briar ──────────────────────────────────────────────────────────
   "the-briar": {
-    title: "The Briar — 3BR South Tyler Rental | Rose City Stays",
+    title: "The Briar — 3BR Tyler TX Rental | Rose City Stays",
     description:
-      "Spacious 3-bedroom, 2-bath South Tyler home with two living areas. Sleeps 10. Book direct and save — no Airbnb fees. Fast WiFi, self check-in.",
+      "Spacious 3-bedroom, 2-bath Tyler home with two living areas. Sleeps 10. Review amenities and your final quote, then book direct with Rose City Stays.",
     keywords: [
       "The Briar Tyler TX rental",
-      "South Tyler vacation rental",
+      "Tyler TX vacation rental",
       "sleeps 10 Tyler Texas",
       "large group rental Tyler TX",
       "3 bedroom rental Tyler TX",
@@ -51,15 +52,15 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "hospital-district": {
     title: "Hospital District Retreat — Tyler TX | Rose City Stays",
     description:
-      "Walk to UT Health & Christus Trinity from this 3BR Midtown Tyler home. Ideal for travel nurses, medical staff & families. Sleeps 8. Book direct.",
+      "Stay at Hospital District Retreat, a 3BR Midtown Tyler home that sleeps 8. Explore amenities and availability for your medical, business or family visit.",
     keywords: [
-      "Tyler TX hospital district rental",
+      "Hospital District Retreat Tyler TX",
       "travel nurse housing Tyler TX",
-      "walk to UT Health Tyler rental",
-      "Christus Trinity housing Tyler",
+      "Tyler Texas furnished rental",
       "Midtown Tyler short-term rental",
       "medical stay Tyler Texas",
       "3 bedroom Tyler TX",
+      "Rose City Stays",
     ],
   },
 
@@ -67,14 +68,14 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "hollytree-golf-dining": {
     title: "Hollytree Golf & Dining Townhouse | Rose City Stays",
     description:
-      "Stylish 3BR townhouse steps from Hollytree Golf Course, top dining & shopping in Tyler, TX. Sleeps 6. Book direct and skip the fees.",
+      "Stay at Hollytree Golf & Dining, a stylish 3BR townhouse in Tyler, TX. Sleeps 6. Review the listing and final quote, then book direct with Rose City Stays.",
     keywords: [
-      "Hollytree golf rental Tyler TX",
+      "Hollytree Golf Dining Tyler TX",
       "Tyler TX townhouse rental",
-      "near Hollytree Country Club",
-      "Stone Leigh Tyler rental",
+      "furnished townhouse Tyler Texas",
+      "sleeps 6 Tyler TX",
       "3 bedroom townhouse Tyler TX",
-      "short-term rental near golf Tyler",
+      "book direct Tyler Texas",
       "Rose City Stays Hollytree",
     ],
   },
@@ -83,11 +84,11 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "alamo-house": {
     title: "The Alamo House — 4BR Tyler TX | Rose City Stays",
     description:
-      "Family-friendly 4-bedroom, 2-bath home in South West Tyler with a king bed, blazing-fast internet & room for 8. Book direct and save on fees.",
+      "Family-friendly 4-bedroom, 2-bath Tyler home with a king bed, fast internet and room for 8. Explore availability and book direct with Rose City Stays.",
     keywords: [
       "Alamo House Tyler TX",
       "4 bedroom rental Tyler Texas",
-      "South West Tyler vacation rental",
+      "Tyler TX vacation rental",
       "family rental Tyler TX",
       "king bed rental Tyler Texas",
       "fast WiFi rental Tyler TX",
@@ -97,16 +98,16 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
 
   // ── 5. Green Acres ────────────────────────────────────────────────────────
   "green-acres": {
-    title: "Green Acres — 3BR West Tyler Rental | Rose City Stays",
+    title: "Green Acres — 3BR Tyler TX Rental | Rose City Stays",
     description:
-      "Quiet, stylishly updated 3BR West Tyler home with king & queen beds. Sleeps 8. Perfect for families & groups. Book direct — no extra fees.",
+      "Stay at Green Acres, an updated 3BR Tyler home with king and queen beds. Sleeps 8. Review amenities and availability, then book direct with Rose City Stays.",
     keywords: [
       "Green Acres Tyler TX rental",
-      "West Tyler vacation rental",
+      "Tyler TX vacation rental",
       "sleeps 8 Tyler Texas",
       "king queen bed rental Tyler",
-      "quiet neighborhood Tyler TX rental",
-      "3 bedroom West Tyler",
+      "family rental Tyler TX",
+      "3 bedroom Tyler TX",
       "Rose City Stays",
     ],
   },
@@ -115,12 +116,12 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "legacy-house": {
     title: "The Legacy House — 4BR Tyler TX | Rose City Stays",
     description:
-      "Bring the whole crew to this spacious 4BR South West Tyler home. King bed, blazing internet, sleeps 8. Book direct and save on every stay.",
+      "Bring the crew to The Legacy House, a spacious 4BR Tyler home with a king bed and fast internet. Sleeps 8. Explore availability and book direct.",
     keywords: [
       "Legacy House Tyler TX",
-      "4 bedroom South West Tyler rental",
+      "4 bedroom Tyler TX rental",
       "large group rental Tyler TX",
-      "blazing internet rental Tyler",
+      "fast internet rental Tyler",
       "family vacation rental Tyler TX",
       "book direct Tyler Texas",
       "Rose City Stays",
@@ -131,13 +132,13 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "azalea-spring-cottage": {
     title: "Azalea Spring Cottage — Midtown Tyler | Rose City Stays",
     description:
-      "Charming remodeled 3BR cottage in Tyler's Azalea District, minutes from hospitals & downtown. Sleeps 6. Book direct for the best rate.",
+      "Stay at Azalea Spring Cottage, a remodeled 3BR cottage in Midtown Tyler. Sleeps 6. Explore listing amenities and book direct with Rose City Stays.",
     keywords: [
       "Azalea Spring Cottage Tyler TX",
-      "Azalea District rental Tyler",
+      "Tyler Texas cottage rental",
       "Midtown Tyler cottage rental",
-      "near hospital Tyler TX rental",
-      "charming cottage Tyler Texas",
+      "sleeps 6 Tyler TX",
+      "furnished cottage Tyler Texas",
       "3 bedroom Midtown Tyler",
       "Rose City Stays",
     ],
@@ -147,14 +148,14 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "noir-hollytree": {
     title: "Noir at Hollytree — Stylish Tyler TX Townhome",
     description:
-      "Modern, designer 3BR townhome near Hollytree in Tyler, TX. Sleeps 7. Central location close to dining, shopping & golf. Book direct & save.",
+      "Stay at Noir at Hollytree, a modern 3BR townhome in Tyler, TX. Sleeps 7. Explore listing amenities and availability, then book direct with Rose City Stays.",
     keywords: [
       "Noir Hollytree Tyler TX",
       "stylish townhome Tyler Texas",
       "Hollytree rental Tyler TX",
       "modern short-term rental Tyler",
       "3 bedroom townhome Tyler TX",
-      "central Tyler TX rental",
+      "sleeps 7 Tyler TX",
       "Rose City Stays",
     ],
   },
@@ -163,11 +164,11 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "hollytree-king-bed": {
     title: "Azul at Hollytree — King Bed Townhouse | Tyler TX",
     description:
-      "Bright 3BR Hollytree townhouse with a king bed, steps from the golf course & top Tyler dining. Sleeps 6. Book direct at Rose City Stays.",
+      "Stay at Azul at Hollytree, a bright 3BR Tyler townhouse with a king bed. Sleeps 6. Review listing amenities and book direct with Rose City Stays.",
     keywords: [
       "Hollytree king bed rental Tyler",
       "Azul Hollytree Tyler TX",
-      "townhouse near golf Tyler TX",
+      "townhouse rental Tyler TX",
       "king bed short-term rental Tyler",
       "3 bedroom Hollytree Tyler",
       "book direct Tyler Texas",
@@ -179,11 +180,11 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
   "hollytree-townhouse": {
     title: "Hollytree Townhouse — King Bed Tyler TX Rental",
     description:
-      "Refined 3BR Hollytree townhouse with a king bed, elegant décor & unbeatable Tyler location. Sleeps 7. Book direct and skip the platform fees.",
+      "Stay at Hollytree Townhouse, a refined 3BR Tyler townhouse with a king bed and elegant decor. Sleeps 7. Review your final quote and book direct.",
     keywords: [
       "Hollytree Townhouse Tyler TX",
       "king bed townhouse Tyler Texas",
-      "elegant rental Tyler TX",
+      "furnished rental Tyler TX",
       "Hollytree short-term rental",
       "3 bedroom Tyler TX townhouse",
       "book direct Tyler Texas",
@@ -191,18 +192,18 @@ export const propertySEOMap: Record<string, PropertySEOMeta> = {
     ],
   },
 
-  // ── 11. Cozy 3BR Near Hospitals & Downtown ────────────────────────────────
+  // ── 11. Cozy 3BR ──────────────────────────────────────────────────────────
   "cozy-3-bedrooms-walk-to-hospitals-downtown-stanleys": {
-    title: "3BR Near Hospitals & Downtown Tyler | Rose City Stays",
+    title: "Cozy 3BR in Midtown Tyler | Rose City Stays",
     description:
-      "Walk to UT Health, Christus & downtown Tyler from this cozy 3BR home with 3 king beds. Sleeps 6. Ideal for medical stays. Book direct.",
+      "Stay in a cozy 3BR Midtown Tyler home with 3 king beds. Sleeps 6. Review amenities and availability for your medical, business or family stay. Book direct.",
     keywords: [
-      "walk to hospital Tyler TX rental",
-      "near downtown Tyler Texas rental",
+      "Tyler TX furnished rental",
+      "Tyler Texas vacation rental",
       "3 king beds Tyler TX",
       "Midtown Tyler short-term rental",
       "travel nurse housing Tyler TX",
-      "cozy rental near Stanleys Tyler",
+      "3 bedroom Tyler TX",
       "Rose City Stays",
     ],
   },

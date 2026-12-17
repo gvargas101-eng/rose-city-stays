@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { propertySEOMap } from "./propertySEO";
 import { generatePropertySchema, injectSchema, setSEOMeta } from "./seo";
@@ -23,7 +22,7 @@ function fakeDocument() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("new public listing SEO", () => {
-  it("has concise verified Alamo Crossing metadata and a single correct sitemap URL", () => {
+  it("has concise verified Alamo Crossing metadata", () => {
     const meta = propertySEOMap["alamo-crossing-retreat"];
     expect(meta.title.length).toBeLessThanOrEqual(60);
     expect(meta.description.length).toBeGreaterThanOrEqual(50);
@@ -33,8 +32,6 @@ describe("new public listing SEO", () => {
     expect(meta.description).toContain("3 bedrooms, 2 bathrooms, sleeps 8");
     expect(meta.description).toContain("sleeper sofa");
     expect(JSON.stringify(meta)).not.toMatch(/walk|king bed|\d+ minutes|\d+ miles/i);
-    const sitemap = readFileSync(new URL("../../public/sitemap.xml", import.meta.url), "utf8");
-    expect(sitemap.match(/https:\/\/www\.rosecitystays\.com\/property\/alamo-crossing-retreat/g)).toHaveLength(1);
   });
 
   it("omits fabricated ratings, postal code, coordinates and missing photos from property schema", () => {

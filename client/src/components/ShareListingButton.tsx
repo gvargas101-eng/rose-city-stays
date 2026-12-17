@@ -15,6 +15,7 @@ import {
   getPropertyShareUrl,
   sharePropertyListing,
 } from "@/lib/propertySharing";
+import { trackGoogleAnalyticsEvent } from "@/lib/googleAnalytics";
 
 interface ShareListingButtonProps {
   slug: string;
@@ -43,6 +44,9 @@ export default function ShareListingButton({
     try {
       // Keep native sharing directly in this click's user-activation chain.
       const outcome = await sharePropertyListing({ slug, name });
+      if (outcome === "copied" || outcome === "shared") {
+        trackGoogleAnalyticsEvent("share", { method: outcome === "copied" ? "clipboard" : "native", content_type: "property", item_id: slug });
+      }
       if (outcome === "copied") {
         toast.success("Property link copied", {
           description:
@@ -66,6 +70,7 @@ export default function ShareListingButton({
     setCopying(false);
     setCopyFailed(!copied);
     if (copied) {
+      trackGoogleAnalyticsEvent("share", { method: "clipboard", content_type: "property", item_id: slug });
       toast.success("Property link copied");
       setManualOpen(false);
     }
